@@ -201,6 +201,18 @@ extern "system" fn start_core(own: usize) -> u32 {
     0
 }
 
+/// Calls the function at `place` in the table of an object of the program's.
+///
+/// # Safety
+/// `object` begins with the address of a table that has the place.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn ask(object: *const *const extern "system" fn(*const c_void) -> usize, place: usize) -> usize {
+    // SAFETY: an object that begins with the address of its table.
+    let answer = unsafe { (*(*object).add(place))(object.cast()) };
+    // Without this the call is the last thing here and becomes a jump, and the function returns to the program.
+    std::hint::black_box(answer)
+}
+
 /// Called by Windows when the DLL is loaded, before the program's own code runs.
 #[unsafe(no_mangle)]
 pub extern "system" fn DllMain(module: *mut c_void, reason: u32, _reserved: *mut c_void) -> i32 {

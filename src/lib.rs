@@ -10,6 +10,7 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 mod game;
+mod gaps;
 mod memory;
 mod pe;
 mod system;
@@ -80,6 +81,7 @@ fn load_mods(dir: &Path) {
     if vise {
         log(dir, &format!("{VISE}: next to {PROGRAM}, started by {XINPUT}"));
     }
+    game::fill_gaps(dir);
     let exports = game::exports();
     let mut plugin_loader = None;
     for path in now {

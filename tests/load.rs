@@ -117,6 +117,17 @@ fn a_replaced_export_reaches_the_program() {
     assert_eq!(run(&dir, "cnf.exe"), format!("mod first: true\nsame answers: true\npads from a mod: true\n{GAME}"));
 }
 
+/// A mod that calls a function cnf does not have is told so. The program itself gets cnf's own.
+#[test]
+fn a_function_cnf_does_not_have_does_not_end_it_for_a_mod() {
+    let dir = folder("gaps", "cnf.exe");
+    std::fs::copy(built().join("examples/sample_mod.dll"), dir.join("mods/asks.dll")).expect("a file");
+    let found = "the program: 77\nXGameSave interface: 0x80004001\nIGameInputReading: 0x0\nIAcpHal: 0x80004001\n";
+    assert_eq!(run(&dir, "cnf.exe"), format!("mod first: true\nsame answers: true\npads from a mod: false\n{GAME}{found}"));
+    let log = std::fs::read_to_string(dir.join("mods.log")).expect("the log");
+    assert!(log.contains("\nasks.dll: called function 26 of XGameSave interface, which cnf does not have\n"), "{log}");
+}
+
 /// A mod that was made for cnf finds the game by itself and is not told of it. The others are.
 #[test]
 fn a_mod_that_knows_cnf_is_left_to_itself() {

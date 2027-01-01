@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.3
+
+Mods can call functions of the console that cnf does not have. They get "not available" back. Before, cnf closed the game.
+
+- Each such call is listed in `mods.log`, with the mod and the function.
+- Seen with the official JF PC Native Controls 1.6.0 and a controller, which closed the game before. Without a controller that version still crashes, which is an error of its own.
+- VISE 1.2.6 calls such a function at a save, for mods that keep data in saves. That is not tested yet.
+
+### Update
+
+1. Close cnf and start the new `cnf-mods.exe`. If it does not find cnf, press Change and choose `cnf.exe`.
+2. Press Update.
+
+`avrt.dll` is only needed for installing by hand.
+
 ## 0.3.2
 
 Mods with cnf support of their own work with the loader, for example [CFinley's test build of JF PC Native Controls](https://git.gtahub.st/CFinley/jf-pc-native-controls/releases/tag/v1.6.0-merged.2). The official 1.6.0 does not work in cnf. In 0.3.1 the loader told them of the game before they had found it themselves, and they left out a part of what cnf needs: cnf closed when a controller was connected.

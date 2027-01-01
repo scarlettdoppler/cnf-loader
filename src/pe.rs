@@ -50,6 +50,21 @@ impl Image {
         self.field(80) as usize
     }
 
+    /// What lies in memory of the section of that name.
+    pub fn section(self, name: &[u8]) -> Option<&'static [u8]> {
+        let count = (self.field(4) >> 16) as usize;
+        let first = self.header + 24 + (self.field(20) & 0xFFFF) as usize;
+        (0..count).map(|index| first + 40 * index).find_map(|entry| {
+            // SAFETY: an entry of the section table `at` has found, and the section it describes, which stays mapped.
+            unsafe {
+                let own = (entry as *const [u8; 8]).read();
+                let [size, start] = ((entry + 8) as *const [u32; 2]).read_unaligned();
+                let same = own.starts_with(name) && own[name.len()..].iter().all(|&byte| byte == 0);
+                same.then(|| std::slice::from_raw_parts((self.base + start as usize) as *const u8, size as usize))
+            }
+        })
+    }
+
     /// Puts another function into the place of each function imported by name for which `with` has one. `with` gets the name and the present address.
     pub fn replace_imports(self, mut with: impl FnMut(&[u8], usize) -> Option<usize>) {
         // SAFETY: what is no number is a name.
@@ -91,13 +106,15 @@ impl Image {
     }
 }
 
-unsafe fn write(slot: *mut usize, value: usize) {
-    let mut old = 0;
-    // SAFETY: an entry of an import table, made writable first.
+/// # Safety
+/// `slot` lies in the tables of a mapped image, which nothing else writes to now.
+pub unsafe fn write<T>(slot: *mut T, value: T) {
+    let (size, mut old) = (size_of::<T>(), 0);
+    // SAFETY: as promised by the caller, and made writable first.
     unsafe {
-        if VirtualProtect(slot.cast(), 8, PAGE_READWRITE, &mut old) != 0 {
+        if VirtualProtect(slot.cast(), size, PAGE_READWRITE, &mut old) != 0 {
             slot.write(value);
-            VirtualProtect(slot.cast(), 8, old, &mut old);
+            VirtualProtect(slot.cast(), size, old, &mut old);
         }
     }
 }

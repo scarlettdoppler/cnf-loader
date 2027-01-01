@@ -170,7 +170,8 @@ fn game_at(module: usize) -> Option<&'static Game> {
     GAME.get().filter(|game| game.base == module)
 }
 
-fn module_of(address: usize) -> usize {
+/// The DLL or program `address` lies in, 0 if none. The game is in none.
+pub fn module_of(address: usize) -> usize {
     let mut module = 0;
     // SAFETY: an address that is only looked up.
     unsafe { GetModuleHandleExW(FROM_ADDRESS | UNCHANGED_COUNT, address as *const u16, &mut module) };
@@ -180,13 +181,17 @@ fn module_of(address: usize) -> usize {
 /// The mod with this function finds the game by itself. Returns its path.
 pub fn knows_cnf(function: usize) -> Option<PathBuf> {
     let module = module_of(function);
+    let path = file_of(module)?;
+    lock(&KNOW_CNF).push(module);
+    Some(path)
+}
+
+/// The path of a loaded DLL. None for 0.
+pub fn file_of(module: usize) -> Option<PathBuf> {
     let mut path = [0u16; 1024];
     // SAFETY: a loaded DLL, and a buffer of the size given.
     let length = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) };
-    (module != 0).then(|| {
-        lock(&KNOW_CNF).push(module);
-        PathBuf::from(String::from_utf16_lossy(&path[..length as usize]))
-    })
+    (module != 0).then(|| PathBuf::from(String::from_utf16_lossy(&path[..length as usize])))
 }
 
 /// Mods that ask for the DLL of this name get `module`.

@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use crate::gaps;
 use crate::memory::Region;
 use crate::pe::Image;
 use crate::view;
@@ -60,6 +61,14 @@ pub fn watch() {
         TABLE => once(&ADD_TABLE, present, add_table as *const () as usize),
         _ => None,
     });
+}
+
+/// Lets mods call the functions cnf does not have ([`gaps`]).
+pub fn fill_gaps(home: &Path) {
+    // SAFETY: the program itself, which stays mapped.
+    if let Some(program) = unsafe { Image::at(GetModuleHandleW(std::ptr::null())) } {
+        gaps::fill(program, home);
+    }
 }
 
 /// The function cnf gives the game's unwind table to. A mod that knows cnf puts its own in this place to find the game.

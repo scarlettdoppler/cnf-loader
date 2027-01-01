@@ -78,6 +78,93 @@ fn game() {
     }
 }
 
+/// As many functions as cnf has for the places of a table it leaves empty, with the same code up to the message. In place of ending the program they
+/// return 77.
+const EMPTY: usize = 256;
+
+#[repr(C)]
+struct Text {
+    text: [u8; 16],
+    length: usize,
+    room: usize,
+}
+
+/// An object as cnf makes them: the address of its table, and the name this program has for it.
+#[repr(C)]
+struct Object {
+    table: *const usize,
+    name: &'static str,
+}
+
+extern "system" fn name_of(out: &mut Text, object: &Object) {
+    let name = object.name.as_bytes();
+    *out = Text { text: [0; 16], length: name.len(), room: if name.len() > 15 { 31 } else { 15 } };
+    if name.len() > 15 {
+        out.text[..8].copy_from_slice(&(name.as_ptr() as usize).to_le_bytes());
+    } else {
+        out.text[..name.len()].copy_from_slice(name);
+    }
+}
+
+std::arch::global_asm!(
+    ".section .rdata,\"dr\"",
+    ".p2align 3",
+    "host_message: .asciz \"the title called {{}} slot {{}}, which the runtime does not implement\"",
+    ".p2align 3",
+    "host_table:",
+    ".set host_place, 0",
+    ".rept 256",
+    ".quad host_empty + host_place * 128",
+    ".set host_place, host_place + 1",
+    ".endr",
+    ".text",
+    ".p2align 7",
+    "host_empty:",
+    ".set host_place, 0",
+    ".rept 256",
+    ".p2align 7",
+    "subq $0x88, %rsp",
+    "movq host_message(%rip), %rax",
+    ".byte 0x48, 0x33, 0xC4",
+    "movq %rax, 0x70(%rsp)",
+    "movq $host_place, 0x20(%rsp)",
+    ".byte 0x48, 0x8B, 0xD1",
+    "leaq 0x50(%rsp), %rcx",
+    "callq {name_of}",
+    "nop",
+    "leaq host_message(%rip), %rcx",
+    "movl $77, %eax",
+    "addq $0x88, %rsp",
+    "retq",
+    ".set host_place, host_place + 1",
+    ".endr",
+    name_of = sym name_of,
+    options(att_syntax)
+);
+
+unsafe extern "C" {
+    static host_table: [usize; EMPTY];
+}
+
+/// What the mod gets from the places cnf leaves empty, and what the program itself gets.
+fn empty_places() {
+    // SAFETY: a name that ends with a zero; the mod's function has the type given here, and the objects are laid out as it takes them.
+    unsafe {
+        let mod_ = LoadLibraryW("asks.dll\0".encode_utf16().collect::<Vec<_>>().as_ptr());
+        let ask = std::mem::transmute::<*mut c_void, extern "system" fn(&Object, usize) -> usize>(GetProcAddress(mod_, c"ask".as_ptr().cast()));
+        let table = std::ptr::read_volatile(&raw const host_table);
+        let object = |name| Object { table: table.as_ptr(), name };
+        let own = object("IGameInput");
+        let first = std::mem::transmute::<usize, extern "system" fn(&Object) -> usize>(table[6]);
+        println!("the program: {}", first(&own));
+        // Each has a table of its own, as in cnf.
+        for (name, place) in [("XGameSave interface", 26), ("IGameInputReading", 6), ("IAcpHal", 255)] {
+            let table = Box::leak(Box::new(table));
+            println!("{name}: {:#x}", ask(&Object { table: table.as_ptr(), name }, place));
+        }
+    }
+}
+
 fn main() {
     let program = std::env::current_exe().expect("the program's path");
     println!("mod first: {}", program.with_file_name("sample_mod.txt").exists());
@@ -107,4 +194,7 @@ fn main() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     game();
+    if program.with_file_name("mods").join("asks.dll").exists() {
+        empty_places();
+    }
 }
