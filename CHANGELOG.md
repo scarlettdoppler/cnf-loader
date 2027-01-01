@@ -12,8 +12,6 @@ The mod manager updates itself, its report opens in Windows, and more mods work.
 - Reported by players: [ExtendedShops](https://github.com/iMex6K/ExtendedShops) 1.3.5, [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange) 1.4.4 and [Superhuman](https://github.com/pbweb-studio/superhuman-mod) 1.0.0, all with VISE. Drop the `.zip` on the mod manager, for Leonida Exchange the `-manual.zip`. Also [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls) 1.7.0-rc.3.
 - Also reported: [Barber Unlocked](https://github.com/berkeflz-real/barber-unlocked), [BikeOutfitTrunk](https://github.com/Tainkan/BikeTrunkOutfits), [Extended Trunk Outfits](https://github.com/Vausito/extended-trunk-outfits), FairRaces, [Hair Control](https://github.com/Vausito/hair-control), [Mirror Styles](https://github.com/Vausito/mirror-styles), [Persistent Makeup](https://github.com/Vausito/persistent-makeup), [vicerpf mod loader](https://github.com/0x000NULL/vicerpf-modloader) and [x3GPS](https://github.com/Alexr03/x3GPS).
 
-The [readme](https://github.com/scarlettdoppler/cnf-loader#supported-mods) has the full list.
-
 ### Mod manager
 
 - **Updates itself:** when it opens, it looks for a new release on GitHub, downloads it, checks it and starts again. "Check for updates" at the top right does it by hand. This version still has to be downloaded by hand.
@@ -24,6 +22,53 @@ The [readme](https://github.com/scarlettdoppler/cnf-loader#supported-mods) has t
 - **The report's `.zip` opens in Windows.** Before, Windows showed it as empty, only programs like 7-Zip showed what is in it.
 - **A folder that belongs to a VISE plugin** is added with it. Before, it was left out, and [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange) had to be copied by hand.
 - **Mods made for ViceHook** go to `bin\plugins` if VISE is installed, where VISE loads them. Before, they were put in `bin\mods` and did not load. Drop such a mod again to move it.
+
+### All supported mods
+
+**Drop the download**
+
+- [cnf-weather](https://github.com/scarlettdoppler/cnf-weather/releases) 0.9.6-cnf.1
+- FairRaces 0.4.1 \*
+- [Homestead](https://git.gtahub.st/seven/homestead/releases) 0.6.1 \*
+- [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls/releases) 1.7.0-rc.2, 1.7.0-rc.3 \*
+- [Kerosene](https://github.com/ACDevkit/Kerosene/releases) 0.15.6-alpha
+- [VarIable Weather Everywhere](https://github.com/Adstar123/VarIable-Weather-Everywhere) 0.2.4 \*
+- [ViceHook](https://github.com/0x000NULL/vicehook) with ViceMenu 0.39.0
+- [vicerpf mod loader](https://github.com/0x000NULL/vicerpf-modloader/releases) 0.2.11 \*
+- [WorldSmith Trainer](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) 2026.12.30
+- [x3GPS](https://github.com/Alexr03/x3GPS/releases) 0.3.3 \*
+
+**Install VISE, then drop the download**
+
+- [VISE](https://github.com/letilav0/VISE) 1.2.6
+- [Barber Unlocked](https://github.com/berkeflz-real/barber-unlocked/releases) 1.0.0 \*
+- [BikeOutfitTrunk](https://github.com/Tainkan/BikeTrunkOutfits) 0.2 \*
+- [Extended Trunk Outfits](https://github.com/Vausito/extended-trunk-outfits/releases) 1.1.2 \*
+- [ExtendedShops](https://github.com/iMex6K/ExtendedShops) 1.3.5 \*
+- [Hair Control](https://github.com/Vausito/hair-control/releases) 1.0.0 \*
+- [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange/releases) 1.4.4 \*
+- [Mirror Styles](https://github.com/Vausito/mirror-styles/releases) 1.0.3 \*
+- [Parq](https://github.com/bagelshootingvertigo/vise-parq) 0.4.4-alpha
+- [Persistent Makeup](https://github.com/Vausito/persistent-makeup/releases) 1.0.0 \*
+- [Superhuman](https://github.com/pbweb-studio/superhuman-mod) 1.0.0 \*
+- [VIronMan](https://github.com/ApolloVulpez/VIronMan) 0.3.2
+
+**Use the mod's own installer**
+
+- [Leonida Outfitters](https://github.com/SirReborn/leonida-outfitters) 2.4.1
+- [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos) 2.3
+- [truekeys](https://github.com/FiveNine/truekeys) 0.7.1
+- [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami) 1.3 \*
+
+**Not fully tested**
+
+- [cnf-interiors](https://github.com/scarlettdoppler/cnf-interiors/releases) 0.7.1-cnf.1
+- [ViceGarage](https://github.com/vicegarage/vicegarage) 0.6.1
+- [ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats) 0.5.0
+- [ViceGaragePics](https://github.com/vicegarage/ViceGaragePics) 0.4.1
+- gta6_wheel 0.3.0
+
+\* Reported by players. The [readme](https://github.com/scarlettdoppler/cnf-loader#supported-mods) says what to do for each.
 
 ## 0.3.6
 
