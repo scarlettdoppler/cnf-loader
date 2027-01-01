@@ -82,7 +82,7 @@ Tested in cnf `ee424ca0e9`. Other mods made for larp, VODKA, ViceHook or VISE ca
 | [Leonida Outfitters](https://github.com/SirReborn/leonida-outfitters) | 2.4.1 | VISE or ViceHook | Has its own installer, which takes 10 to 20 minutes. Tested with VISE |
 | [Parq](https://github.com/bagelshootingvertigo/vise-parq) | 0.4.4-alpha | VISE | With ViceGarage its phone messages are off, both change the same function |
 | [VIronMan](https://github.com/ApolloVulpez/VIronMan) | 0.3.2 | VISE | |
-| [Homestead](https://git.gtahub.st/seven/homestead) | 0.6.1 | | Reported by several players. Also has an installer, which asks for the mods folder |
+| [Homestead](https://git.gtahub.st/seven/homestead) | 0.6.1 | | Reported by several players. Drop its `.zip`, not the `-pengvin` one. In its installer, press Add a game and choose the `mods` folder inside `bin` |
 | [VarIable Weather Everywhere](https://github.com/Adstar123/VarIable-Weather-Everywhere) | 0.2.4 | | Reported by a player |
 | [ExtendedShops](https://github.com/iMex6K/ExtendedShops) | 1.3.5 | VISE | Reported by a player. With Leonida Outfitters its NPC clothing is off |
 | [Superhuman](https://github.com/pbweb-studio/superhuman-mod) | 1.0.0 | VISE | Reported by a player |
