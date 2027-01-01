@@ -26,12 +26,15 @@ Tested in cnf `ee424ca0e9`. Other mods made for larp, VODKA, ViceHook or VISE ca
 
 | Mod | Version | |
 | --- | --- | --- |
+| FairRaces | 0.4.1 \* | |
 | [Homestead](https://git.gtahub.st/seven/homestead/releases) | 0.6.1 \* | Drop `Homestead-0.6.1.zip`, not the `-pengvin` one and not the zip of its separate installer |
 | [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls/releases) | 1.7.0-rc.2, 1.7.0-rc.3 \* | 1.6.0 can crash at the start. Press Space on the start screen |
 | [Kerosene](https://github.com/ACDevkit/Kerosene/releases) | 0.15.6-alpha | Drop the `larp.zip`, which has ViceHook in it, and turn VISE off. F7 opens the menu |
 | [VarIable Weather Everywhere](https://github.com/Adstar123/VarIable-Weather-Everywhere) | 0.2.4 \* | |
 | [ViceHook](https://github.com/0x000NULL/vicehook) with ViceMenu | 0.39.0 | Turn VISE off |
+| [vicerpf mod loader](https://github.com/0x000NULL/vicerpf-modloader/releases) | 0.2.11 \* | Drop `vicerpf_mods.dll` |
 | [WorldSmith Trainer](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) | 2026.12.30 | Its `Install.cmd` is not needed. F8 opens the menu |
+| [x3GPS](https://github.com/Alexr03/x3GPS/releases) | 0.3.3 \* | |
 
 ### Install VISE, then drop the download
 
@@ -40,9 +43,15 @@ Press Install next to VISE in the mod manager. Insert opens VISE's menu.
 | Mod | Version | |
 | --- | --- | --- |
 | [VISE](https://github.com/letilav0/VISE) | 1.2.6 | |
+| [Barber Unlocked](https://github.com/berkeflz-real/barber-unlocked/releases) | 1.0.0 \* | |
+| [BikeOutfitTrunk](https://github.com/Tainkan/BikeTrunkOutfits) | 0.2 \* | |
+| [Extended Trunk Outfits](https://github.com/Vausito/extended-trunk-outfits/releases) | 1.1.2 \* | |
 | [ExtendedShops](https://github.com/iMex6K/ExtendedShops) | 1.3.5 \* | With Leonida Outfitters its NPC clothing is off |
+| [Hair Control](https://github.com/Vausito/hair-control/releases) | 1.0.0 \* | |
 | [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange/releases) | 1.4.4 \* | Use the `-manual.zip`: unpack it and copy `plugins`, `LeonidaExchange` and `scripts` into cnf's `bin` folder |
+| [Mirror Styles](https://github.com/Vausito/mirror-styles/releases) | 1.0.3 \* | |
 | [Parq](https://github.com/bagelshootingvertigo/vise-parq) | 0.4.4-alpha | With ViceGarage its phone messages are off |
+| [Persistent Makeup](https://github.com/Vausito/persistent-makeup/releases) | 1.0.0 \* | |
 | [Superhuman](https://github.com/pbweb-studio/superhuman-mod) | 1.0.0 \* | |
 | [VIronMan](https://github.com/ApolloVulpez/VIronMan) | 0.3.2 | |
 
