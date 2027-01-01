@@ -243,7 +243,9 @@ impl Folder {
         } else if has_extension(path, &["zip", "7z", "rar"]) {
             self.add_folder(&Unpacked::new(path)?.0, &name, &mut added)?;
         } else if let Some(place) = place_of(path) {
-            copy(path, &as_it_is_there(self.folder_for(place)?.join(path.file_name().unwrap_or_default())), &mut added)?;
+            let mut part = [(path.to_path_buf(), place)];
+            self.lead_to_vise(&mut part)?;
+            copy(path, &as_it_is_there(self.folder_for(part[0].1)?.join(path.file_name().unwrap_or_default())), &mut added)?;
         } else if is_vises_manager(path) {
             return Err(self.not_vise(&format!("{name} is a mod manager of its own, not VISE.")));
         } else {
@@ -295,12 +297,13 @@ impl Folder {
                 return Err(format!("There is more than one folder with mods in {name}: {}. Drop the one you want.", names.join(", ")).into());
             }
         };
-        let parts = parts_of(folder)?;
+        let mut parts = parts_of(folder)?;
         // Without a DLL it is models, textures or the like, which VISE reads.
         let for_vise = parts.iter().any(|(_, place)| *place != Place::Mods) || !parts.iter().any(|(path, _)| place_of(path).is_some());
         if for_vise && !self.has_vise() {
             return Err(Refused::NeedsVise);
         }
+        self.lead_to_vise(&mut parts)?;
         for (path, place) in &parts {
             if *place == Place::Packages {
                 self.add_package(path, added)?;
@@ -310,6 +313,29 @@ impl Folder {
         }
         if added.mods.is_empty() {
             added.mods.push(name.to_owned());
+        }
+        Ok(())
+    }
+
+    /// Mods made for ViceHook are loaded by VISE from its plugins, as long as ViceHook itself is not there. What comes with them goes along.
+    fn lead_to_vise(&self, parts: &mut [(PathBuf, Place)]) -> Result<(), Refused> {
+        let mut mods = parts.iter().filter(|(path, place)| *place == Place::Mods && place_of(path).is_some()).peekable();
+        // By name in its imports, or as the text it looks for it with.
+        let wide: Vec<u8> = VISE_HOOK.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let is_for_hook = |path: &Path| has_extension(path, &["asi"]) && (has_in_it(path, VISE_HOOK.as_bytes()) || has_in_it(path, &wide));
+        if !self.vise_is_whole() || self.mods_folder().join(VISE_HOOK).is_file() || mods.peek().is_none() || !mods.all(|(path, _)| is_for_hook(path)) {
+            return Ok(());
+        }
+        for (path, place) in parts.iter_mut().filter(|(path, place)| *place == Place::Mods && !is_vise_data(path)) {
+            *place = Place::Plugins;
+            // Before 0.3.7 they were put with the others.
+            let (from, to, name) = (self.mods_folder(), self.folder_for(*place)?, path.file_name().unwrap_or_default());
+            let off = [name, OsStr::new(OFF)].into_iter().collect::<OsString>();
+            for name in [name.to_owned(), off, Path::new(name).with_extension("ini").into_os_string()] {
+                if from.join(&name).is_file() && !to.join(&name).exists() {
+                    fs::rename(from.join(&name), to.join(&name)).map_err(|error| explain(&error))?;
+                }
+            }
         }
         Ok(())
     }
@@ -340,13 +366,20 @@ fn is_vises_manager(path: &Path) -> bool {
     has_extension(path, &["exe"]) && path.file_stem().is_some_and(|name| name.to_string_lossy().to_lowercase().starts_with("vise-manager"))
 }
 
+fn has_in_it(path: &Path, text: &[u8]) -> bool {
+    fs::read(path).is_ok_and(|file| file.windows(text.len()).any(|bytes| bytes == text))
+}
+
+fn is_vise_data(path: &Path) -> bool {
+    path.is_dir() && path.file_name().is_some_and(|name| VISE_DATA.iter().any(|data| name.eq_ignore_ascii_case(data)))
+}
+
 /// Where a mod's file belongs. None if it is not a mod.
 fn place_of(path: &Path) -> Option<Place> {
-    let for_vise = || fs::read(path).is_ok_and(|file| file.windows(VISE_PLUGIN.len()).any(|bytes| bytes == VISE_PLUGIN));
     match path {
         _ if !path.is_file() => None,
         _ if has_extension(path, &["luau"]) => Some(Place::Scripts),
-        _ if has_extension(path, &["asi"]) && for_vise() => Some(Place::Plugins),
+        _ if has_extension(path, &["asi"]) && has_in_it(path, VISE_PLUGIN) => Some(Place::Plugins),
         _ if has_extension(path, &["dll", "asi"]) => Some(Place::Mods),
         _ => None,
     }
@@ -515,11 +548,10 @@ fn main_place(paths: &[PathBuf]) -> Option<Place> {
 fn named_as(folder: &Path) -> Option<Place> {
     let paths = if folder.is_dir() { paths_in(folder).ok()? } else { return None };
     let name = folder.file_name()?;
-    let is_data = |path: &PathBuf| path.is_dir() && path.file_name().is_some_and(|name| VISE_DATA.iter().any(|data| name.eq_ignore_ascii_case(data)));
     let place = [Place::Mods, Place::Packages, Place::Plugins, Place::Scripts].into_iter().find(|place| name.eq_ignore_ascii_case(place.folder()))?;
     let has_some = match place {
         Place::Packages => paths.iter().any(|path| path.join(PACKAGE).is_file()),
-        Place::Mods => main_place(&paths).is_some() || paths.iter().any(is_data),
+        Place::Mods => main_place(&paths).is_some() || paths.iter().any(|path| is_vise_data(path)),
         Place::Scripts => has_script(&paths),
         _ => main_place(&paths).is_some(),
     };
@@ -819,6 +851,41 @@ mod tests {
         write("next/scripts/lib/plug.luau", "1");
         folder.add(&above.join("next")).expect("added");
         assert!(folder.path().join("plugins/plug.asi").is_file() && folder.path().join("scripts/lib/plug.luau").is_file());
+        fs::remove_dir_all(above).expect("deleted");
+    }
+
+    /// As Valoria Weather comes.
+    #[test]
+    fn a_mod_for_vicehook_goes_where_that_is_done_by_vise() {
+        let folder = folder("hook");
+        let above = folder.path().parent().expect("above").to_path_buf();
+        let write = |path: &str, text: &str| {
+            let path = above.join(path);
+            fs::create_dir_all(path.parent().expect("above")).expect("a folder");
+            fs::write(path, text).expect("a file");
+        };
+        write("new/bin/plugins/snow.asi", "..ViceHook.dll..");
+        write("new/source/src/lib.rs", "");
+        write("one.asi", "..V\0i\0c\0e\0H\0o\0o\0k\0.\0d\0l\0l\0..");
+        let new = above.join("new");
+        // Without VISE they are for ViceHook.
+        folder.add(&new).expect("added");
+        write("bin/mods/snow.ini", "mine");
+        assert_eq!(files(&folder.mods_folder()), ["snow.asi", "snow.ini"]);
+        folder.switch(&folder.mods()[0], false).expect("off");
+        for file in ["bin/vise_core.dll", "bin/xinput1_4.dll", "bin/ViceHook.dll"] {
+            write(file, "1");
+        }
+        folder.add(&new).expect("added");
+        folder.add(&above.join("one.asi")).expect("added");
+        assert!(files(&folder.mods_folder()).is_empty());
+        assert_eq!(files(&folder.path().join("plugins")), ["one.asi", "snow.asi.disabled", "snow.ini"], "it stays off");
+        // ViceHook itself loads them from its own folder, and so it is when they come together.
+        write("menu/ViceHook.dll", "1");
+        write("menu/menu.asi", "..ViceHook.dll..");
+        folder.add(&above.join("menu")).expect("added");
+        folder.add(&above.join("one.asi")).expect("added");
+        assert_eq!(files(&folder.mods_folder()), ["ViceHook.dll", "menu.asi", "one.asi"]);
         fs::remove_dir_all(above).expect("deleted");
     }
 

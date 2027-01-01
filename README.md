@@ -17,7 +17,7 @@ Close cnf and drop the mod on the window, as it was downloaded: a `.zip`, a fold
 | In the download | Goes to |
 | --- | --- |
 | `.dll` and `.asi` | `bin\mods` |
-| `.asi` made for VISE | `bin\plugins` |
+| `.asi` made for VISE, or for ViceHook if VISE is installed | `bin\plugins` |
 | `.luau` | `bin\scripts` |
 | a folder with a `vise.mod.json` | `bin\packages` |
 | folders named `mods`, `plugins`, `scripts` or `packages` | the folder of that name in `bin` |
