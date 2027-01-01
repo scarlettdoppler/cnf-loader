@@ -64,7 +64,7 @@ impl Image {
     }
 
     /// Calls `with` for each imported function: the DLL's name, the function's name or number, and the present address.
-    fn each_import(self, mut with: impl FnMut(&[u8], usize, usize) -> Option<usize>) {
+    pub fn each_import(self, mut with: impl FnMut(&[u8], usize, usize) -> Option<usize>) {
         let table = self.field(144) as usize;
         if table == 0 {
             return;

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1
+
+- Mods that change what the game reads through DirectStorage work, for example [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos). In 0.3.0 they loaded without any effect on textures and models.
+- The same goes for every other function of a DLL that a mod replaces: cnf now gets the mod's.
+- The manager says so when a mod comes with its own installer.
+
+To update, start the new `cnf-mods.exe` and press Update, or replace `avrt.dll`.
+
+Mods of this kind can need an empty cache in cnf before they show. It is emptied in the System tab of cnf's settings.
+
 ## 0.3.0
 
 Mod loader and mod manager for cnf. Mods made for larp and VODKA can be used in cnf, with a program to install and manage them.

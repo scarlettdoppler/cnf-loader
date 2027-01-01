@@ -39,10 +39,13 @@ Delete `avrt.dll` from the `bin` folder. cnf then uses the original in `C:\Windo
 | --- | --- |
 | [ViceHook](https://github.com/0x000NULL/vicehook) 0.39.0 with ViceMenu | works |
 | [VISE](https://github.com/letilav0/VISE) 1.2.6 with its menu and scripts | works. The game froze once after changing the character's model |
+| [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos) 2.3 | its loader works, not tested with its own files |
 | gta6_wheel 0.3.0 | loads and finds the game, not tested with a wheel |
 | [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0 | loads |
 
 Not every function of these mods is tested. VISE and ViceHook can conflict, use one of them at a time.
+
+A mod with its own installer is installed with that, into `bin\mods`. Mods that replace textures or models can need an empty texture cache, in the System tab of cnf's settings.
 
 VISE is installed next to `cnf.exe`, not in `mods`. `.asi` files next to `ViceHook.dll` are left to ViceHook, which loads them itself.
 
@@ -52,7 +55,7 @@ VISE is installed next to `cnf.exe`, not in `mods`. `.asi` files next to `ViceHo
 
 - [`src/system.rs`](src/system.rs) exports the 20 functions of the Windows `avrt.dll` and forwards each call to it.
 - [`src/lib.rs`](src/lib.rs) loads the mods in alphabetical order with `LoadLibraryW`, before `cnf.exe` runs, and writes `mods.log`.
-- [`src/game.rs`](src/game.rs) waits until cnf has mapped the game and its entry point is reached.
+- [`src/game.rs`](src/game.rs) gives cnf the functions of other DLLs that mods have replaced, and waits until cnf has mapped the game and its entry point is reached.
 - [`src/view.rs`](src/view.rs) then shows the game to the mods as a loaded DLL named `larp-image-<hash>.dll`, as it is in larp and VODKA. This is done in the import tables of the mods, cnf itself is not affected.
 - [`src/memory.rs`](src/memory.rs) speeds up `VirtualQuery` for mods. cnf keeps the game's memory in blocks of up to 1 GB, where a single call takes several milliseconds.
 

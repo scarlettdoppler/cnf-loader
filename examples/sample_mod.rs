@@ -1,7 +1,8 @@
 //! A small mod. Its `DllMain` leaves `sample_mod.txt` beside the program it was loaded into, and it asks Windows to report loaded DLLs. When the game is
 //! reported it looks for it in each way mods do and writes what it finds to `sample_mod.game.txt`.
 //!
-//! Under the name `xinput1_4.dll` it is what VISE has in that place: it gives the program the state of pads, and a thread of it loads `vise_core.dll`.
+//! Under the name `export_mod.dll` it puts its own function in the place of the one Windows' `xinput1_4.dll` exports for the state of pads, as mods do with
+//! DirectStorage's. Under the name `xinput1_4.dll` it is what VISE has in that place: it gives the program the state of pads, and a thread of it loads `vise_core.dll`.
 
 use std::ffi::c_void;
 use std::fmt::Write as _;
@@ -54,6 +55,8 @@ unsafe extern "system" {
     fn LoadLibraryW(name: *const u16) -> usize;
     fn Module32FirstW(snapshot: *mut c_void, out: *mut ModuleEntry) -> i32;
     fn Module32NextW(snapshot: *mut c_void, out: *mut ModuleEntry) -> i32;
+    fn VirtualAlloc(address: usize, size: usize, kind: u32, protection: u32) -> usize;
+    fn VirtualProtect(address: usize, size: usize, protection: u32, old: *mut u32) -> i32;
     fn VirtualQuery(address: usize, out: *mut [usize; 6], size: usize) -> usize;
 }
 
@@ -79,6 +82,25 @@ fn path_of(module: usize) -> std::path::PathBuf {
     String::from_utf16_lossy(&text[..length as usize]).into()
 }
 
+/// Makes the export number 2 of a DLL lead to `state_of_pad`, by a jump close after it: an export is a distance of 32 bits.
+unsafe fn replace_export(dll: usize) {
+    // SAFETY: a loaded DLL with exports, and new memory for the jump.
+    unsafe {
+        let field = |at: usize| ((dll + at) as *const u32).read_unaligned() as usize;
+        let header = field(0x3C);
+        let exports = field(header + 136);
+        let slot = dll + field(exports + 28) + 4 * (2 - field(exports + 16));
+        let after = (dll + field(header + 80) + 0xFFFF) & !0xFFFF;
+        let jump = (0..0x7000).map(|n| VirtualAlloc(after + (n << 16), 16, 0x3000, 0x40)).find(|&at| at != 0).expect("room near the DLL");
+        (jump as *mut [u8; 6]).write([0xFF, 0x25, 0, 0, 0, 0]);
+        ((jump + 6) as *mut usize).write_unaligned(state_of_pad as *const () as usize);
+        let mut old = 0;
+        assert!(VirtualProtect(slot, 4, 0x04, &mut old) != 0);
+        (slot as *mut u32).write((jump - dll) as u32);
+        VirtualProtect(slot, 4, old, &mut old);
+    }
+}
+
 extern "system" fn start_core(own: usize) -> u32 {
     let core = path_of(own).with_file_name("vise_core.dll");
     // SAFETY: a path that ends with a zero.
@@ -93,6 +115,9 @@ pub extern "system" fn DllMain(module: *mut c_void, reason: u32, _reserved: *mut
     if reason == DLL_PROCESS_ATTACH && path_of(module as usize).ends_with("xinput1_4.dll") {
         // SAFETY: plain call; this DLL stays loaded.
         unsafe { CreateThread(0, 0, start_core, module as usize, 0, 0) };
+    } else if reason == DLL_PROCESS_ATTACH && path_of(module as usize).ends_with("export_mod.dll") {
+        // SAFETY: the program imports it, so it is loaded.
+        unsafe { replace_export(GetModuleHandleW(wide("xinput1_4.dll").as_ptr())) };
     } else if reason == DLL_PROCESS_ATTACH
         && let Ok(program) = std::env::current_exe()
     {

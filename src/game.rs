@@ -54,6 +54,44 @@ pub fn watch() {
     });
 }
 
+/// Where a loaded DLL says a function of it is. 0 if it does not have it.
+fn exported(dll: &[u8], function: usize) -> usize {
+    let name: Vec<u16> = dll.iter().map(|&byte| u16::from(byte)).chain([0]).collect();
+    // SAFETY: a name that ends with a zero, and a function's name or number from an import table.
+    unsafe {
+        let module = GetModuleHandleW(name.as_ptr());
+        if module == 0 { 0 } else { GetProcAddress(module, function as *const u8) }
+    }
+}
+
+/// Every function cnf imports, as its DLL exports it now.
+pub fn exports() -> Vec<usize> {
+    let mut all = Vec::new();
+    // SAFETY: the program itself, which stays mapped.
+    if let Some(program) = unsafe { Image::at(GetModuleHandleW(std::ptr::null())) } {
+        program.each_import(|dll, function, _| {
+            all.push(exported(dll, function));
+            None
+        });
+    }
+    all
+}
+
+/// Gives cnf the functions mods have put in the place of a DLL's own since `before`. Other launchers load some DLLs after the mods, DirectStorage for
+/// one, and get them by themselves. cnf has all of its imports before the first mod runs.
+pub fn follow_exports(before: &[usize]) {
+    let mut before = before.iter();
+    // SAFETY: as in `exports`.
+    if let Some(program) = unsafe { Image::at(GetModuleHandleW(std::ptr::null())) } {
+        program.each_import(|dll, function, present| {
+            let was = *before.next()?;
+            let now = exported(dll, function);
+            // What a mod has put into cnf's own table stays.
+            (now != 0 && now != was && present == was).then_some(now)
+        });
+    }
+}
+
 /// Gives cnf the functions of a mod that has the name of a DLL cnf imports, for those the mod has. Mods get the mod too when they ask for that DLL.
 pub fn take_imports(dll: &'static str, path: &Path) {
     // SAFETY: a path that ends with a zero, and the program itself.

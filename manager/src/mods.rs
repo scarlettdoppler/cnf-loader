@@ -216,6 +216,7 @@ impl Folder {
         // A mod may have a folder for each place, named as the place is.
         let names_place = |folder: &PathBuf| [Place::Mods, Place::Plugins, Place::Scripts].iter().any(|place| folder.ends_with(place.folder()));
         match folders.as_slice() {
+            [] if has_installer(top)? => return Err(format!("{name} has its own installer. Unpack it, start that and give it cnf's bin\\mods folder.")),
             [] => return Err(format!("There is no mod in {name}.")),
             [_] => {}
             several if several.iter().all(names_place) => {}
@@ -251,6 +252,16 @@ fn place_of(path: &Path) -> Option<Place> {
         _ if has_extension(path, &["asi"]) && for_vise() => Some(Place::Plugins),
         _ if has_extension(path, &["dll", "asi"]) => Some(Place::Mods),
         _ => None,
+    }
+}
+
+/// Whether there is a program or script at the top, or in the one folder there.
+fn has_installer(top: &Path) -> Result<bool, String> {
+    let paths = paths_in(top)?;
+    let program = paths.iter().any(|path| path.is_file() && has_extension(path, &["exe", "msi", "bat", "cmd"]));
+    match paths.as_slice() {
+        [only] if only.is_dir() => has_installer(only),
+        _ => Ok(program),
     }
 }
 
@@ -501,6 +512,9 @@ mod tests {
         fs::write(above.join("two/x86/a.dll"), "").expect("a file");
         assert!(folder.add(&above.join("two")).expect_err("not clear which").contains("more than one"));
         fs::write(above.join("setup.exe"), "").expect("a file");
+        fs::create_dir_all(above.join("installed/Mod 2")).expect("a folder");
+        fs::write(above.join("installed/Mod 2/Install.bat"), "").expect("a file");
+        assert!(folder.add(&above.join("installed")).expect_err("not a mod itself").contains("own installer"));
         assert!(folder.add(&above.join("setup.exe")).is_err());
         fs::remove_dir_all(above).expect("deleted");
     }

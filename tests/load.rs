@@ -109,6 +109,14 @@ fn vise_finds_the_game_from_the_mods_folder() {
     assert_eq!(found, format!("{FOUND}pads from a mod: true\n"));
 }
 
+/// A mod changes what Windows' DLL exports. The program has its imports already, and gets the mod's function all the same.
+#[test]
+fn a_replaced_export_reaches_the_program() {
+    let dir = folder("export", "cnf.exe");
+    std::fs::copy(built().join("examples/sample_mod.dll"), dir.join("mods/export_mod.dll")).expect("a file");
+    assert_eq!(run(&dir, "cnf.exe"), format!("mod first: true\nsame answers: true\npads from a mod: true\n{GAME}"));
+}
+
 #[test]
 fn any_other_program_gets_only_the_functions() {
     let dir = folder("other", "other.exe");

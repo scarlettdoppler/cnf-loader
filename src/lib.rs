@@ -80,6 +80,7 @@ fn load_mods(dir: &Path) {
     if vise {
         log(dir, &format!("{VISE}: next to {PROGRAM}, started by {XINPUT}"));
     }
+    let exports = game::exports();
     let mut plugin_loader = None;
     for path in now {
         let loaded = load_and_log(dir, &path);
@@ -98,6 +99,7 @@ fn load_mods(dir: &Path) {
             }
         }
     }
+    game::follow_exports(&exports);
     game::watch();
 }
 
