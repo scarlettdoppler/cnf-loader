@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsString, c_void};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -30,6 +30,7 @@ use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use crate::look::*;
 use crate::mods::{Folder, Loader, Mod, Place, Refused, State};
+use crate::update::{self, Newer};
 use crate::{report, vise};
 
 const EDGE: f32 = 28.0;
@@ -47,6 +48,7 @@ const NEWS: u32 = WM_APP;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Change,
+    Check,
     Install,
     InstallVise,
     Start,
@@ -66,11 +68,27 @@ struct Note {
     until: Instant,
 }
 
-/// What the thread that gets VISE says.
+/// What the other threads say.
 enum News {
+    /// So much of VISE is there.
     Percent(u32),
-    /// The version that is installed now, or why none is.
-    Done(Result<String, String>),
+    /// VISE's version that is installed now, or why none is.
+    Vise(Result<String, String>),
+    /// There is a newer version of this program, which is downloaded now.
+    Found(String),
+    /// It is there. None if there is no newer one.
+    Checked(Result<Option<Newer>, String>),
+}
+
+/// A newer version of this program.
+#[derive(Default)]
+enum Update {
+    #[default]
+    Unknown,
+    Checking,
+    Downloading(String),
+    /// Waits until nothing else is going on.
+    Ready(Newer),
 }
 
 struct App {
@@ -81,9 +99,14 @@ struct App {
     has_vise: bool,
     /// Why cnf ended the last time, if it did so by itself.
     why: Option<String>,
-    /// While VISE is downloaded: how much is there, in percent, and where the thread says more.
+    /// While VISE is downloaded: how much is there, in percent.
     getting: Option<u32>,
-    news: Option<Receiver<News>>,
+    update: Update,
+    /// Whether the user asked for a newer version, and is told if there is none.
+    asked: bool,
+    /// How many things are going on that the change to a newer version would interrupt.
+    busy: u32,
+    news: (Sender<News>, Receiver<News>),
     /// Mods that need VISE, added when it is there.
     waiting: Vec<PathBuf>,
     /// The row with the bar: a mod, or the one after the last, which adds mods.
@@ -117,7 +140,10 @@ pub fn run(start: Option<PathBuf>) -> windows::core::Result<()> {
         has_vise: false,
         why: None,
         getting: None,
-        news: None,
+        update: Update::Unknown,
+        asked: false,
+        busy: 0,
+        news: channel(),
         waiting: Vec::new(),
         chosen: 0,
         hover: None,
@@ -162,6 +188,11 @@ pub fn run(start: Option<PathBuf>) -> windows::core::Result<()> {
         let _ = DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, (&raw const caption).cast(), 4);
         DragAcceptFiles(window, true);
         read(window);
+        if update::is_fresh() {
+            note(window, format!("Updated to {}.", update::OWN), GOOD);
+            std::thread::spawn(update::clean);
+        }
+        check(window, false);
         let _ = ShowWindow(window, SW_SHOWDEFAULT);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
@@ -218,14 +249,20 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
             }
             WM_LBUTTONDOWN => {
                 if let Some(action) = spot(window, place()) {
-                    act(window, action);
+                    busy(window, || act(window, action));
                 }
             }
             WM_MOUSEWHEEL => {
                 with(|app| app.scroll -= f32::from((w.0 >> 16 & 0xFFFF) as i16) / 120.0 * ROW * 1.5);
                 redraw(window);
             }
-            WM_KEYDOWN => key(window, VIRTUAL_KEY(w.0 as u16)),
+            WM_KEYDOWN => busy(window, || key(window, VIRTUAL_KEY(w.0 as u16))),
+            // The window is moved, or its menu is open.
+            WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => with(|app| app.busy += 1),
+            WM_EXITSIZEMOVE | WM_EXITMENULOOP => {
+                with(|app| app.busy = app.busy.saturating_sub(1));
+                renew(window);
+            }
             WM_TIMER if w.0 == MOVE => {
                 if !with(App::move_on) {
                     let _ = KillTimer(Some(window), MOVE);
@@ -239,6 +276,7 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
                     }
                 });
                 redraw(window);
+                renew(window);
             }
             WM_DROPFILES => {
                 let drop = HDROP(w.0 as *mut c_void);
@@ -249,9 +287,9 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
                     paths.push(PathBuf::from(OsString::from_wide(&text[..length as usize])));
                 }
                 DragFinish(drop);
-                add(window, &paths);
+                busy(window, || add(window, &paths));
             }
-            NEWS => hear(window),
+            NEWS => busy(window, || hear(window)),
             WM_DESTROY => PostQuitMessage(0),
             _ => return DefWindowProcW(window, message, w, l),
         }
@@ -272,9 +310,18 @@ fn spot(window: HWND, place: (i16, i16)) -> Option<Action> {
     with(|app| app.spots.iter().rev().find(|(area, _)| inside(area, x, y)).map(|&(_, action)| action))
 }
 
-/// Reads the folder again.
+/// Does something the change to a newer version has to wait for.
+fn busy(window: HWND, work: impl FnOnce()) {
+    with(|app| app.busy += 1);
+    work();
+    with(|app| app.busy = app.busy.saturating_sub(1));
+    renew(window);
+}
+
+/// Reads the folder again, and updates the loader in it if that is possible.
 fn read(window: HWND) {
-    with(|app| {
+    let renewed = with(|app| {
+        let renewed = app.folder.as_ref().is_some_and(update::renew_loader);
         app.loader = app.folder.as_ref().map(Folder::loader);
         app.mods = app.folder.as_ref().map(Folder::mods).unwrap_or_default();
         app.has_vise = app.folder.as_ref().is_some_and(Folder::vise_is_whole);
@@ -289,7 +336,11 @@ fn read(window: HWND) {
                 (name, at)
             })
             .collect();
+        renewed
     });
+    if renewed {
+        note(window, format!("Loader updated to {}.", update::OWN), GOOD);
+    }
     // SAFETY: a timer of this window.
     unsafe { SetTimer(Some(window), MOVE, 15, None) };
     redraw(window);
@@ -343,12 +394,27 @@ fn act(window: HWND, action: Action) {
         }
         return;
     }
+    if action == Action::Check {
+        // One that is there already no longer waits for what the user still has to do.
+        let ready = with(|app| {
+            let ready = matches!(app.update, Update::Ready(_)) && app.getting.is_none();
+            if ready {
+                app.waiting.clear();
+                app.note = None;
+            }
+            ready
+        });
+        if !ready {
+            check(window, true);
+        }
+        return;
+    }
     let Some(folder) = with(|app| app.folder.clone()) else {
         return;
     };
     let chosen = |f: &dyn Fn(&Mod) -> Option<PathBuf>| with(|app| app.mods.get(app.chosen).and_then(f));
     match action {
-        Action::Change => {}
+        Action::Change | Action::Check => {}
         Action::Install => {
             let other = folder.loader() == Loader::Other;
             match folder.install_loader() {
@@ -420,13 +486,27 @@ fn act(window: HWND, action: Action) {
     }
 }
 
-/// Downloads and installs VISE on a thread of its own.
+/// Does something on a thread of its own. `hear` gets what it tells.
+fn aside(window: HWND, work: impl FnOnce(&dyn Fn(News)) + Send + 'static) {
+    let Some(send) = with(|app| Some(app.news.0.clone())) else {
+        return;
+    };
+    let window = window.0 as usize;
+    std::thread::spawn(move || {
+        work(&|news| {
+            let _ = send.send(news);
+            // SAFETY: a message without a pointer; it goes nowhere if the window is gone.
+            let _ = unsafe { PostMessageW(Some(HWND(window as *mut c_void)), NEWS, WPARAM(0), LPARAM(0)) };
+        });
+    });
+}
+
+/// Downloads and installs VISE.
 fn get_vise(window: HWND, folder: Folder) {
-    let (send, news) = channel();
     let free = with(|app| {
         let free = app.getting.is_none();
         if free {
-            (app.getting, app.news, app.note) = (Some(0), Some(news), None);
+            (app.getting, app.note) = (Some(0), None);
         }
         free
     });
@@ -434,13 +514,7 @@ fn get_vise(window: HWND, folder: Folder) {
         return;
     }
     redraw(window);
-    let window = window.0 as usize;
-    std::thread::spawn(move || {
-        let tell = |news| {
-            let _ = send.send(news);
-            // SAFETY: a message without a pointer; it goes nowhere if the window is gone.
-            let _ = unsafe { PostMessageW(Some(HWND(window as *mut c_void)), NEWS, WPARAM(0), LPARAM(0)) };
-        };
+    aside(window, move |tell| {
         let mut last = 0;
         let file = vise::download(|percent| {
             if std::mem::replace(&mut last, percent) != percent {
@@ -452,32 +526,81 @@ fn get_vise(window: HWND, folder: Folder) {
             Err(Refused::Because(error)) => Err(error),
             Err(Refused::NeedsVise) => Err("VISE's download has no VISE in it.".into()),
         });
-        tell(News::Done(installed));
+        tell(News::Vise(installed));
     });
 }
 
+/// Looks for a newer version of this program and downloads it. `asked`: by the user.
+fn check(window: HWND, asked: bool) {
+    let free = with(|app| {
+        app.asked |= asked;
+        let free = matches!(app.update, Update::Unknown);
+        if free {
+            app.update = Update::Checking;
+        }
+        free
+    });
+    redraw(window);
+    if free {
+        aside(window, |tell| {
+            let newer = update::find().and_then(|version| {
+                version.map_or(Ok(None), |version| {
+                    tell(News::Found(version.clone()));
+                    update::download(&version)
+                })
+            });
+            tell(News::Checked(newer));
+        });
+    }
+}
+
+/// Changes to the newer version if there is one, nothing else is going on and there is nothing left to read.
+fn renew(window: HWND) {
+    let ready = with(|app| {
+        let free = app.busy == 0 && app.getting.is_none() && app.waiting.is_empty() && app.note.is_none();
+        (free && matches!(app.update, Update::Ready(_))).then(|| (std::mem::take(&mut app.update), app.folder.clone()))
+    });
+    let Some((Update::Ready(newer), folder)) = ready else {
+        return;
+    };
+    match update::install(&newer, window, folder.as_ref()) {
+        // SAFETY: the window of this thread.
+        Ok(()) => drop(unsafe { DestroyWindow(window) }),
+        Err(error) => note(window, error, BAD),
+    }
+}
+
 fn hear(window: HWND) {
-    let mut done = None;
-    with(|app| {
-        for news in app.news.iter().flat_map(Receiver::try_iter) {
-            match news {
-                News::Percent(percent) => app.getting = Some(percent),
-                News::Done(result) => done = Some(result),
+    while let Some(news) = with(|app| app.news.1.try_recv().ok()) {
+        match news {
+            News::Percent(percent) => with(|app| app.getting = Some(percent)),
+            News::Vise(result) => {
+                with(|app| app.getting = None);
+                match result {
+                    Err(error) => note(window, error, BAD),
+                    Ok(version) => {
+                        read(window);
+                        note(window, format!("VISE {version} installed. In the game, Insert opens its menu."), GOOD);
+                        add(window, &with(|app| std::mem::take(&mut app.waiting)));
+                    }
+                }
+            }
+            News::Found(version) => with(|app| app.update = Update::Downloading(version)),
+            News::Checked(result) => {
+                let asked = with(|app| {
+                    app.update = Update::Unknown;
+                    std::mem::take(&mut app.asked)
+                });
+                match result {
+                    Ok(Some(newer)) => with(|app| app.update = Update::Ready(newer)),
+                    Ok(None) if asked => note(window, "Up to date.".into(), GOOD),
+                    Err(error) if asked => note(window, error, BAD),
+                    _ => {}
+                }
             }
         }
-        if done.is_some() {
-            (app.getting, app.news) = (None, None);
-        }
-    });
-    match done {
-        None => redraw(window),
-        Some(Err(error)) => note(window, error, BAD),
-        Some(Ok(version)) => {
-            read(window);
-            note(window, format!("VISE {version} installed. In the game, Insert opens its menu."), GOOD);
-            add(window, &with(|app| std::mem::take(&mut app.waiting)));
-        }
     }
+    redraw(window);
 }
 
 fn add(window: HWND, paths: &[PathBuf]) {
@@ -647,6 +770,7 @@ impl App {
             let middle = rect(EDGE, height / 2.0 - 50.0, EDGE.mul_add(-2.0, width), 30.0);
             look.text("Choose cnf.exe in the folder cnf was unpacked to.", Font::Body, Side::Middle, middle, DIM);
             self.button(look, "Choose", width / 2.0 - 60.0, height / 2.0 - 4.0, 120.0, Action::Change);
+            self.draw_note(look, width, height);
             return;
         };
         self.draw_loader(look, width);
@@ -674,6 +798,10 @@ impl App {
         }
         self.draw_list(look, rect(0.0, top, width, height - top - FOOT));
         self.draw_foot(look, &folder, width, height);
+        self.draw_note(look, width, height);
+    }
+
+    fn draw_note(&self, look: &Look, width: f32, height: f32) {
         if let Some(note) = &self.note {
             let plate = rect(EDGE - 14.0, height - FOOT - 6.0 - ROW, (EDGE - 14.0).mul_add(-2.0, width), ROW);
             look.fill(plate, 0.0, RAISED, 1.0);
@@ -685,6 +813,7 @@ impl App {
     fn draw_head(&mut self, look: &Look, width: f32) {
         look.fill(rect(0.0, 0.0, width, HEAD), 0.0, BAND, 1.0);
         look.text("MODS", Font::Small, Side::Left, rect(EDGE, 18.0, 200.0, 20.0), DIM);
+        self.draw_version(look, width);
         let line = |left: f32, width: f32| rect(left, 38.0, width, 40.0);
         let Some(folder) = &self.folder else {
             look.text("cnf was not found", Font::Title, Side::Left, line(EDGE, width - 2.0 * EDGE), WHITE);
@@ -701,6 +830,30 @@ impl App {
         let change = rect(EDGE + used + 14.0, 44.0, look.width("Change", Font::Small) + 4.0, 32.0);
         look.text("Change", Font::Small, Side::Left, change, if self.hover == Some(Action::Change) { WHITE } else { ACCENT });
         self.spots.push((change, Action::Change));
+    }
+
+    /// This program's version, and the way to a newer one.
+    fn draw_version(&mut self, look: &Look, width: f32) {
+        let (text, can_press) = match &self.update {
+            Update::Checking if self.asked => ("Checking".to_owned(), false),
+            Update::Unknown | Update::Checking => ("Check for updates".to_owned(), true),
+            Update::Downloading(version) => (format!("Downloading {version}"), false),
+            Update::Ready(_) => ("Restart to update".to_owned(), self.getting.is_none()),
+        };
+        let used = look.width(&text, Font::Small) + 2.0;
+        let place = rect(width - EDGE - used, 12.0, used, 32.0);
+        let rgb = if !can_press {
+            DIM
+        } else if self.hover == Some(Action::Check) {
+            WHITE
+        } else {
+            ACCENT
+        };
+        look.text(&text, Font::Small, Side::Right, place, rgb);
+        look.text(update::OWN, Font::Small, Side::Right, rect(place.left - 114.0, 12.0, 100.0, 32.0), DIM);
+        if can_press {
+            self.spots.push((place, Action::Check));
+        }
     }
 
     fn draw_loader(&mut self, look: &Look, width: f32) {
