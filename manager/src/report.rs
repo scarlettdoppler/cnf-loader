@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
+use crate::github::sha256;
 use crate::mods::{CREATE_NO_WINDOW, Folder, Loader, Mod, Place, State};
-use crate::vise::sha256;
 
 /// So many of cnf's logs go into a report, and so much of each file: its beginning and its end.
 const LOGS: usize = 3;
