@@ -40,30 +40,43 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Changes
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          awk -v title="## $VERSION" '$0 == title { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > dist/CHANGES.md
+          grep -q '[^[:space:]]' dist/CHANGES.md || { echo "::error::CHANGELOG.md has nothing about $VERSION"; exit 1; }
+
       - name: Toolchain
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
 
       - name: Lint
         run: |
-          cargo fmt --check
-          cargo clippy --release --all-targets --locked -- -D warnings
+          cargo fmt --all --check
+          cargo build --release --lib --locked
+          cargo clippy --release --workspace --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --release --locked
+        run: cargo test --release --workspace --locked
 
       - name: Build
         run: |
           cargo build --release --lib --locked
-          mkdir dist
-          cp target/release/avrt.dll dist/
-          cd dist && sha256sum avrt.dll | tee SHA256SUMS
+          cargo build --release -p cnf-mods --locked
+          mkdir -p dist
+          cp target/release/avrt.dll target/release/cnf-mods.exe dist/
+          cd dist && sha256sum avrt.dll cnf-mods.exe | tee SHA256SUMS
 
       - name: Check that the build is reproducible
         run: |
           git worktree add --detach "$RUNNER_TEMP/again"
           cd "$RUNNER_TEMP/again"
           cargo build --release --lib --locked
+          cargo build --release -p cnf-mods --locked
           cmp target/release/avrt.dll "$GITHUB_WORKSPACE/dist/avrt.dll"
+          cmp target/release/cnf-mods.exe "$GITHUB_WORKSPACE/dist/cnf-mods.exe"
 
       - name: Microsoft Defender
         id: scan
@@ -71,11 +84,13 @@ jobs:
         run: |
           $mp = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
           & $mp -SignatureUpdate | Out-Null
-          $out = & $mp -Scan -ScanType 3 -File (Resolve-Path dist\avrt.dll) -DisableRemediation 2>&1 | Out-String
-          $out
-          if ($out -notmatch 'found no threats') {
-            '::error::Microsoft Defender did not report the file as clean'
-            exit 1
+          foreach ($file in 'avrt.dll', 'cnf-mods.exe') {
+            $out = & $mp -Scan -ScanType 3 -File (Resolve-Path "dist\$file") -DisableRemediation 2>&1 | Out-String
+            $out
+            if ($out -notmatch 'found no threats') {
+              "::error::Microsoft Defender did not report $file as clean"
+              exit 1
+            }
           }
           $definitions = try { " (definitions $((Get-MpComputerStatus -ErrorAction Stop).AntivirusSignatureVersion))" } catch { '' }
           "result=no threats found$definitions" >> $env:GITHUB_OUTPUT
@@ -108,7 +123,9 @@ jobs:
       - name: Attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: dist/avrt.dll
+          subject-path: |
+            dist/avrt.dll
+            dist/cnf-mods.exe
 
       - name: Publish
         env:
@@ -116,15 +133,20 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
           SCAN: ${{ needs.build.outputs.scan }}
         run: |
-          sha=$(cut -d' ' -f1 dist/SHA256SUMS)
           {
+            cat dist/CHANGES.md
+            echo
+            echo "## Verification"
+            echo
             echo "| | |"
             echo "| --- | --- |"
             echo "| Commit | $GITHUB_SHA |"
             echo "| Build | [log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID) |"
-            echo "| SHA-256 | \`$sha\` |"
-            echo "| Attestation | \`gh attestation verify avrt.dll -R $GITHUB_REPOSITORY\` |"
+            while read -r sha file; do
+              file=${file#\*}
+              echo "| \`$file\` | SHA-256 \`$sha\`, [VirusTotal](https://www.virustotal.com/gui/file/$sha) once submitted |"
+            done < dist/SHA256SUMS
+            echo "| Attestation | \`gh attestation verify <file> -R $GITHUB_REPOSITORY\` |"
             echo "| Microsoft Defender | $SCAN |"
-            echo "| VirusTotal | [report](https://www.virustotal.com/gui/file/$sha), once the file has been submitted |"
           } > notes.md
-          gh release create "v$VERSION" dist/avrt.dll dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
+          gh release create "v$VERSION" dist/cnf-mods.exe dist/avrt.dll dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md

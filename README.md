@@ -2,9 +2,19 @@
 
 Mod loader for cnf, a compatibility layer for Xbox Series on Windows.
 
-`avrt.dll` goes next to `cnf.exe` and loads every `.dll` and `.asi` file from the `mods` folder beside it.
+`avrt.dll` goes next to `cnf.exe` and loads every `.dll` and `.asi` file from the `mods` folder beside it. `cnf-mods.exe` is a mod manager that installs it.
+
+![The mod manager](docs/manager.png)
 
 ## Install
+
+1. Download `cnf-mods.exe` from the [releases](https://github.com/scarlettdoppler/cnf-loader/releases) and start it.
+2. Choose `cnf.exe`. This is not needed if the program is in cnf's folder.
+3. Press Install.
+
+Mods are added by dropping them on the window, as a file, folder or `.zip`. The box in front of a mod switches it on and off. Changes apply the next time cnf starts.
+
+### Without the manager
 
 1. Download `avrt.dll` from the [releases](https://github.com/scarlettdoppler/cnf-loader/releases).
 2. Put it in cnf's `bin` folder, next to `cnf.exe`. This adds a file, it does not replace one.
@@ -20,7 +30,9 @@ bin\
 
 Mods made for larp and VODKA go in the same folder. `bin\mods.log` lists each mod and whether it loaded. To disable a mod, rename it to `example.dll.disabled`.
 
-To uninstall, delete `avrt.dll` from the `bin` folder. cnf then uses the original in `C:\Windows\System32` again, which is never changed.
+### Uninstall
+
+Delete `avrt.dll` from the `bin` folder. cnf then uses the original in `C:\Windows\System32` again, which is never changed.
 
 ## Compatibility
 
@@ -42,7 +54,9 @@ To uninstall, delete `avrt.dll` from the `bin` folder. cnf then uses the origina
 - [`src/view.rs`](src/view.rs) then shows the game to the mods as a loaded DLL named `larp-image-<hash>.dll`, as it is in larp and VODKA. This is done in the import tables of the mods, cnf itself is not affected.
 - [`src/memory.rs`](src/memory.rs) speeds up `VirtualQuery` for mods. cnf keeps the game's memory in blocks of up to 1 GB, where a single call takes several milliseconds.
 
-Mods are only loaded into `cnf.exe`. No files of cnf or the game are modified. `bin\cnf-loader` holds a link to the game's executable under the name of the DLL, or a copy if the game is on another drive. There is no network access, and there are no dependencies besides the Rust standard library.
+[`manager`](manager) is a separate program. It contains the loader, works with the files in cnf's folder.
+
+Mods are only loaded into `cnf.exe`. No files of cnf or the game are modified. `bin\cnf-loader` holds a link to the game's executable under the name of the DLL, or a copy if the game is on another drive. There is no network access, and the loader has no dependencies besides the Rust standard library. The manager uses `windows-sys`.
 
 ## Writing mods
 
@@ -69,16 +83,18 @@ Measured on cnf `ee424ca0e9`:
 Requires [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
 
 ```
-cargo build --release
-cargo test --release
+cargo build --release --lib
+cargo build --release -p cnf-mods
+cargo test --release --workspace
 ```
 
-The output is `target\release\avrt.dll`. The tests load a sample mod into a stand-in `cnf.exe` with a stand-in game.
+The output is `target\release\avrt.dll` and `target\release\cnf-mods.exe`. The loader has to be built first, the manager contains it. The tests load a sample mod into a stand-in `cnf.exe` with a stand-in game.
 
 ## Verify
 
 Releases are built by [GitHub Actions](.github/workflows/release.yml) from the source in this repository.
 
 ```
+gh attestation verify cnf-mods.exe -R scarlettdoppler/cnf-loader
 gh attestation verify avrt.dll -R scarlettdoppler/cnf-loader
 ```
