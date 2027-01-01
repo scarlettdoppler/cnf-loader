@@ -2,13 +2,27 @@
 
 ## 0.3.1
 
-- Mods that change what the game reads through DirectStorage work, for example [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos). In 0.3.0 they loaded without any effect on textures and models.
-- The same goes for every other function of a DLL that a mod replaces: cnf now gets the mod's.
+Fixes mods that replace textures or models, for example [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos). In 0.3.0 they loaded, but their textures and models did not reach the game.
+
+### Changes
+
+- Mods that change what the game reads through DirectStorage work.
+- The same goes for every other DLL function a mod replaces: cnf now gets the mod's.
 - The manager says so when a mod comes with its own installer.
 
-To update, start the new `cnf-mods.exe` and press Update, or replace `avrt.dll`.
+### Update
 
-Mods of this kind can need an empty cache in cnf before they show. It is emptied in the System tab of cnf's settings.
+1. Close cnf and start the new `cnf-mods.exe`. If it does not find cnf, press Change and choose `cnf.exe`.
+2. Press Update.
+
+`avrt.dll` is only needed for installing by hand.
+
+### Real Car Logos
+
+1. Unpack the mod anywhere except the `mods` folder and run its `Install.bat`. Give it the game folder, then `bin\mods` in cnf's folder.
+2. Start cnf. If the old logos still show, empty the texture cache in the System tab of cnf's settings and start cnf again.
+
+Its loader was tested in cnf `ee424ca0e9`, the mod with its own files was not. If it does not work, `bin\mods.log` and `bin\mods\carswap\carswap.log` show why.
 
 ## 0.3.0
 

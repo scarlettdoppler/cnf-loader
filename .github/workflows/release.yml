@@ -2,6 +2,11 @@ name: release
 
 on:
   workflow_dispatch:
+    inputs:
+      prerelease:
+        description: Pre-release
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -132,6 +137,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
           SCAN: ${{ needs.build.outputs.scan }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           {
             cat dist/CHANGES.md
@@ -149,4 +155,4 @@ jobs:
             echo "| Attestation | \`gh attestation verify <file> -R $GITHUB_REPOSITORY\` |"
             echo "| Microsoft Defender | $SCAN |"
           } > notes.md
-          gh release create "v$VERSION" dist/cnf-mods.exe dist/avrt.dll dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
+          gh release create "v$VERSION" dist/cnf-mods.exe dist/avrt.dll dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md --prerelease="$PRERELEASE"
