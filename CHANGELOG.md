@@ -62,7 +62,7 @@ The mod manager updates itself, its report opens in Windows, and more mods work.
 
 **Not fully tested**
 
-- [cnf-interiors](https://github.com/scarlettdoppler/cnf-interiors/releases) 0.7.1-cnf.1
+- [cnf-interiors](https://github.com/scarlettdoppler/cnf-interiors/releases) 0.7.1-cnf.2
 - [ViceGarage](https://github.com/vicegarage/vicegarage) 0.6.1
 - [ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats) 0.5.0
 - [ViceGaragePics](https://github.com/vicegarage/ViceGaragePics) 0.4.1

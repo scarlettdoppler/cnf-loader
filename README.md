@@ -64,7 +64,7 @@ Unpack the download to a new folder, close cnf and start the installer in it.
 | --- | --- | --- |
 | [Leonida Outfitters](https://github.com/SirReborn/leonida-outfitters) | 2.4.1 | Install VISE first. Choose `bin\cnf.exe`. Takes 10 to 20 minutes |
 | [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos) | 2.3 | Choose the game's folder, then `bin\mods` |
-| [truekeys](https://github.com/FiveNine/truekeys) | 0.7.1 | Install it in the game's folder, then drop its `avrt.dll` on the mod manager, or [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) instead. Not tested with the mouse |
+| [truekeys](https://github.com/FiveNine/truekeys) | 0.7.1 | Install it in the game's folder, then drop its `avrt.dll` on the mod manager, or [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) instead. For the mouse in cnf's menu set `overlay_key = F11` in `truekeys.ini` |
 | [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami) | 1.3 \* | |
 
 What an installer asks for is one of these:
@@ -81,7 +81,7 @@ These load and the game runs with them. Their functions have not been tried yet.
 
 | Mod | Version | |
 | --- | --- | --- |
-| [cnf-interiors](https://github.com/scarlettdoppler/cnf-interiors/releases) | 0.7.1-cnf.1 | Buildings you can enter. Needs VISE or ViceHook. Three buildings tried, cnf crashed in two of six runs |
+| [cnf-interiors](https://github.com/scarlettdoppler/cnf-interiors/releases) | 0.7.1-cnf.2 | Buildings you can enter. Needs VISE or ViceHook. Three buildings tried, cnf crashed in two of six runs |
 | [ViceGarage](https://github.com/vicegarage/vicegarage) | 0.6.1 | Needs VISE |
 | [ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats) | 0.5.0 | Needs VISE |
 | [ViceGaragePics](https://github.com/vicegarage/ViceGaragePics) | 0.4.1 | Needs VISE |
