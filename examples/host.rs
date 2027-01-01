@@ -25,6 +25,7 @@ unsafe extern "system" {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> *mut c_void;
+    fn GetModuleHandleW(name: *const u16) -> *mut c_void;
     fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     fn K32EnumProcessModules(process: *mut c_void, out: *mut usize, room: u32, needed: *mut u32) -> i32;
     fn LoadLibraryW(name: *const u16) -> *mut c_void;
@@ -214,9 +215,22 @@ fn empty_places() {
     }
 }
 
+/// Lets the mod that decides about the others do so, if it is there: `examples/first_mod.rs`.
+fn decide() {
+    let name: Vec<u16> = "first_mod.dll\0".encode_utf16().collect();
+    // SAFETY: a name that ends with a zero, and the mod's function without arguments.
+    unsafe {
+        let decide = GetProcAddress(GetModuleHandleW(name.as_ptr()), c"decide".as_ptr().cast());
+        if !decide.is_null() {
+            std::mem::transmute::<*mut c_void, unsafe extern "system" fn()>(decide)();
+        }
+    }
+}
+
 fn main() {
     let program = std::env::current_exe().expect("the program's path");
     println!("mod first: {}", program.with_file_name("sample_mod.txt").exists());
+    decide();
     let path = format!("{}\\System32\\avrt.dll\0", std::env::var("SystemRoot").expect("SystemRoot"));
     let path: Vec<u16> = path.encode_utf16().collect();
     // SAFETY: both functions of Windows' DLL have the types given here.

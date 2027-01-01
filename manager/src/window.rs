@@ -8,10 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{InvalidateRect, ValidateRect};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::System::Ole::CF_HDROP;
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW,
 };
@@ -19,7 +22,7 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{
-    DragAcceptFiles, DragFinish, DragQueryFileW, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, HDROP, SHFILEOPSTRUCTW,
+    DROPFILES, DragAcceptFiles, DragFinish, DragQueryFileW, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, HDROP, SHFILEOPSTRUCTW,
     SHFileOperationW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -27,11 +30,11 @@ use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use crate::look::*;
 use crate::mods::{Folder, Loader, Mod, Place, Refused, State};
-use crate::vise;
+use crate::{report, vise};
 
 const EDGE: f32 = 28.0;
 const HEAD: f32 = 92.0;
-/// A line for what the mods need: the loader, and VISE as long as it is not there.
+/// A line for what the mods need, the loader, and VISE as long as it is not there, and for how cnf ended if that was by itself.
 const NEED: f32 = 50.0;
 const ROW: f32 = 46.0;
 const FOOT: f32 = 62.0;
@@ -52,6 +55,7 @@ enum Action {
     Switch(usize),
     Settings,
     Log,
+    Report,
     Files,
     Remove,
 }
@@ -75,6 +79,8 @@ struct App {
     loader: Option<Loader>,
     mods: Vec<Mod>,
     has_vise: bool,
+    /// Why cnf ended the last time, if it did so by itself.
+    why: Option<String>,
     /// While VISE is downloaded: how much is there, in percent, and where the thread says more.
     getting: Option<u32>,
     news: Option<Receiver<News>>,
@@ -109,6 +115,7 @@ pub fn run(start: Option<PathBuf>) -> windows::core::Result<()> {
         loader: None,
         mods: Vec::new(),
         has_vise: false,
+        why: None,
         getting: None,
         news: None,
         waiting: Vec::new(),
@@ -270,7 +277,8 @@ fn read(window: HWND) {
     with(|app| {
         app.loader = app.folder.as_ref().map(Folder::loader);
         app.mods = app.folder.as_ref().map(Folder::mods).unwrap_or_default();
-        app.has_vise = app.folder.as_ref().is_some_and(Folder::has_vise);
+        app.has_vise = app.folder.as_ref().is_some_and(Folder::vise_is_whole);
+        app.why = app.folder.as_ref().and_then(|folder| report::why(folder, &app.mods));
         app.chosen = app.chosen.min(app.mods.len());
         let places: Vec<(String, f32)> = app.mods.iter().map(|one| (one.name.clone(), f32::from(u8::from(one.on)))).collect();
         let old = std::mem::take(&mut app.switches);
@@ -313,6 +321,7 @@ fn key(window: HWND, key: VIRTUAL_KEY) {
         VK_A => act(window, Action::Add),
         VK_S => act(window, Action::Settings),
         VK_L => act(window, Action::Log),
+        VK_R => act(window, Action::Report),
         VK_F => act(window, Action::Files),
         VK_DELETE => act(window, Action::Remove),
         VK_F5 => read(window),
@@ -381,6 +390,14 @@ fn act(window: HWND, action: Action) {
                 note(window, "There is no log yet. cnf writes it when it starts.".into(), WARM);
             }
         }
+        Action::Report => match with(|app| Some(report::save(&folder, &app.mods))).unwrap_or_else(|| Err(String::new())) {
+            Ok(file) => {
+                show_file(window, &file);
+                let how = if copy(window, &file) { "Paste it into a chat with Ctrl+V." } else { "It is the file that is marked." };
+                note(window, format!("Report with all logs saved. {how}"), GOOD);
+            }
+            Err(error) => note(window, error, BAD),
+        },
         Action::Files => {
             let _ = std::fs::create_dir_all(folder.mods_folder());
             open(window, &folder.mods_folder(), &folder);
@@ -514,6 +531,35 @@ fn open(window: HWND, path: &Path, folder: &Folder) {
     }
 }
 
+/// Opens the folder of a file with the file marked.
+fn show_file(window: HWND, file: &Path) {
+    let what = HSTRING::from(format!("/select,\"{}\"", file.display()));
+    // SAFETY: texts that end with a zero.
+    unsafe { ShellExecuteW(Some(window), None, w!("explorer.exe"), &what, None, SW_SHOWNORMAL) };
+}
+
+/// Copies a file as Explorer does.
+fn copy(window: HWND, file: &Path) -> bool {
+    let about = DROPFILES { pFiles: size_of::<DROPFILES>() as u32, fWide: true.into(), ..Default::default() };
+    let names: Vec<u16> = file.as_os_str().encode_wide().chain([0, 0]).collect();
+    // SAFETY: memory of the size asked for, which belongs to Windows once it has taken it.
+    unsafe {
+        let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, size_of::<DROPFILES>() + 2 * names.len()) else {
+            return false;
+        };
+        let to = GlobalLock(memory).cast::<u8>();
+        if to.is_null() || OpenClipboard(Some(window)).is_err() {
+            return false;
+        }
+        to.cast::<DROPFILES>().write_unaligned(about);
+        to.add(size_of::<DROPFILES>()).copy_from_nonoverlapping(names.as_ptr().cast(), 2 * names.len());
+        let _ = GlobalUnlock(memory);
+        let done = EmptyClipboard().is_ok() && SetClipboardData(CF_HDROP.0.into(), Some(HANDLE(memory.0))).is_ok();
+        let _ = CloseClipboard();
+        done
+    }
+}
+
 fn recycle(window: HWND, path: &Path) -> bool {
     let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
     let flags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16;
@@ -562,6 +608,7 @@ fn told(one: &Mod) -> (u32, String, u32) {
         (State::Loaded, _) => (GOOD, "Loaded".into(), DIM),
         (State::New, _) => (ACCENT, "Not started yet".into(), DIM),
         (State::Plugin(_), Place::Scripts) => (ACCENT, "VISE script".into(), DIM),
+        (State::Plugin(_), Place::Packages) => (ACCENT, "VISE package".into(), DIM),
         (State::Plugin(other), _) => (ACCENT, format!("{} plugin", stem(other)), DIM),
         (State::Failed(error), _) => (BAD, error.clone(), BAD),
     }
@@ -603,16 +650,27 @@ impl App {
             return;
         };
         self.draw_loader(look, width);
-        let top = if self.has_vise { HEAD + NEED } else { HEAD + 2.0 * NEED };
+        let mut top = HEAD + NEED;
         if !self.has_vise {
             let text = match self.getting {
+                None if folder.has_vise() => "A file of it is missing. Some mods need it.".to_owned(),
                 None => "Only needed by mods made for it".to_owned(),
                 Some(100) => "Installing".to_owned(),
                 Some(percent) => format!("Downloading, {percent} %"),
             };
-            let (rgb, button) = if self.getting.is_some() { (ACCENT, None) } else { (HAIR, Some(("Install", Action::InstallVise))) };
-            self.draw_need(look, width, HEAD + NEED, (rgb, "VISE", &text), button);
-            look.fill(rect(EDGE, HEAD + NEED, EDGE.mul_add(-2.0, width), 1.0), 0.0, HAIR, 0.7);
+            let (rgb, button) = match self.getting {
+                Some(_) => (ACCENT, None),
+                None if folder.has_vise() => (BAD, Some(("Repair", Action::InstallVise))),
+                None => (HAIR, Some(("Install", Action::InstallVise))),
+            };
+            self.draw_need(look, width, top, (rgb, "VISE", &text), button);
+            look.fill(rect(EDGE, top, EDGE.mul_add(-2.0, width), 1.0), 0.0, HAIR, 0.7);
+            top += NEED;
+        }
+        if let Some(why) = self.why.clone() {
+            self.draw_need(look, width, top, (BAD, "cnf stopped", &why), Some(("Report", Action::Report)));
+            look.fill(rect(EDGE, top, EDGE.mul_add(-2.0, width), 1.0), 0.0, HAIR, 0.7);
+            top += NEED;
         }
         self.draw_list(look, rect(0.0, top, width, height - top - FOOT));
         self.draw_foot(look, &folder, width, height);
@@ -662,7 +720,7 @@ impl App {
         look.dot(EDGE + 6.0, middle, 5.0, rgb);
         look.text(name, Font::Body, Side::Left, rect(EDGE + 26.0, top, 240.0, NEED), WHITE);
         let right = if button.is_some() { width - EDGE - 110.0 } else { width - EDGE };
-        look.text(text, Font::Body, Side::Right, rect(EDGE + 200.0, top, right - EDGE - 200.0, NEED), DIM);
+        look.text(text, Font::Body, Side::Right, rect(EDGE + 150.0, top, right - EDGE - 150.0, NEED), DIM);
         if let Some((button, action)) = button {
             self.button(look, button, width - EDGE - 94.0, middle - 16.0, 94.0, action);
         }
@@ -715,7 +773,7 @@ impl App {
             return;
         };
         let (rgb, text, words) = told(one);
-        let (name, belongs) = (shown(one), if matches!(one.place, Place::Plugins | Place::Scripts) { 22.0 } else { 0.0 });
+        let (name, belongs) = (shown(one), if matches!(one.place, Place::Packages | Place::Plugins | Place::Scripts) { 22.0 } else { 0.0 });
         look.dot(EDGE + 6.0 + belongs, (row.top + row.bottom) / 2.0, 5.0, rgb);
         let (left, used) = (left + belongs, look.width(&name, Font::Body).min(280.0));
         look.text(&name, Font::Body, Side::Left, line(left, left + used + 2.0), if one.on { WHITE } else { DIM });
@@ -744,7 +802,7 @@ impl App {
         if one.is_some_and(|one| folder.beside(one, "ini").is_some()) {
             keys.push(("S", "Settings", Action::Settings));
         }
-        keys.extend([("L", "Log", Action::Log), ("F", "Folder", Action::Files)]);
+        keys.extend([("L", "Log", Action::Log), ("R", "Report", Action::Report), ("F", "Folder", Action::Files)]);
         if one.is_some() {
             keys.push(("Del", "Remove", Action::Remove));
         }

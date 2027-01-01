@@ -13,7 +13,9 @@ use crate::gaps;
 use crate::keys;
 use crate::lock;
 use crate::memory::Region;
+use crate::moved;
 use crate::pe::Image;
+use crate::storage;
 use crate::view;
 
 const BASE: usize = 0x1_4000_0000;
@@ -72,11 +74,12 @@ pub fn watch() {
     });
 }
 
-/// Lets mods call the functions cnf does not have ([`gaps`]).
+/// Lets mods call the functions cnf does not have ([`gaps`]), and read from memory where cnf takes only files ([`storage`]).
 pub fn fill_gaps(home: &Path) {
     // SAFETY: the program itself, which stays mapped.
     if let Some(program) = unsafe { Image::at(GetModuleHandleW(std::ptr::null())) } {
         gaps::fill(program, home);
+        storage::watch(program);
     }
 }
 
@@ -284,6 +287,9 @@ extern "system" fn reached() -> usize {
             write_code(entry, code);
             move_lock();
             if let Some(game) = Image::at(BASE) {
+                if is_loaded(crate::VISE) {
+                    moved::move_all(BASE, game.size());
+                }
                 view::show(BASE, game);
             }
         }

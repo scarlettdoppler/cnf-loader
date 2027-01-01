@@ -4,6 +4,7 @@
 
 mod look;
 mod mods;
+mod report;
 mod vise;
 mod window;
 

@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.3.6
+
+Mods that add textures no longer end the game, and the mod manager adds more kinds of downloads and makes reports.
+
+### Works now
+
+- **[Leonida Outfitters](https://github.com/SirReborn/leonida-outfitters) 2.4.1**, with VISE. It has its own installer. The [readme](https://github.com/scarlettdoppler/cnf-loader#mods-with-their-own-installer) says what to choose in it.
+- **[Parq](https://github.com/bagelshootingvertigo/vise-parq) 0.4.4-alpha**, with VISE. Drop its `.zip` on the mod manager.
+- **[ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats) 0.5.0**, with VISE, starts together with ViceGarage and ViceGaragePics. Before, cnf ended with exit code 3. Buying garages and boats is not tested yet.
+- Reported by players: [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami), [Homestead](https://git.gtahub.st/seven/homestead) and [VarIable Weather Everywhere](https://github.com/Adstar123/VarIable-Weather-Everywhere).
+
+The [readme](https://github.com/scarlettdoppler/cnf-loader#mods) has the full list.
+
+### Loader
+
+- **Exit code 3 with VISE mods that add textures:** VISE gives the game a mod's texture from memory, where cnf only takes files and ended the game. The loader now takes these requests.
+- ViceGarageBoats no longer switches itself off because cnf has changed functions it checks.
+
+### Mod manager
+
+- **Report:** puts the logs of cnf, the loader, VISE and the mods and a list of the installed mods into one `.zip` file and copies it, ready to paste into a chat. The Windows user name is taken out of the logs. Crash dumps are not included.
+- If cnf stopped by itself, the reason is shown.
+- **Downloads with several folders** (`mods`, `plugins`, `scripts`, `packages`) are added whole. Before, only one of the folders was.
+- **VISE packages** (`bin\packages`) are in the list and can be switched off and removed.
+- **VISE's own `ViceHook.dll`** is installed as well. Mods made for ViceHook need it to load through VISE, and some installers look for it. If VISE was installed with 0.3.5, press Repair next to VISE.
+- Mods whose installer makes files from the game are no longer added in part. The manager says to start the installer.
+
+### Update
+
+1. Close cnf and start the new `cnf-mods.exe`.
+2. Press Update, and Repair next to VISE if it is there.
+
+`avrt.dll` is only needed for installing by hand.
+
+### For mod authors
+
+A mod can decide which other mods are loaded, for example after asking the player. It exports `cnf_loader_first`, described in the [readme](https://github.com/scarlettdoppler/cnf-loader#writing-mods). Nothing changes for other mods.
+
 ## 0.3.5
 
 The mod manager installs [VISE](https://github.com/letilav0/VISE).

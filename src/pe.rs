@@ -52,15 +52,25 @@ impl Image {
 
     /// What lies in memory of the section of that name.
     pub fn section(self, name: &[u8]) -> Option<&'static [u8]> {
+        self.find_section(name).map(|(section, _)| section)
+    }
+
+    /// The part of a section that comes from the file. What follows is empty at the start.
+    pub fn filled(self, name: &[u8]) -> Option<&'static [u8]> {
+        self.find_section(name).map(|(section, in_file)| &section[..in_file.min(section.len())])
+    }
+
+    /// The section and its size in the file.
+    fn find_section(self, name: &[u8]) -> Option<(&'static [u8], usize)> {
         let count = (self.field(4) >> 16) as usize;
         let first = self.header + 24 + (self.field(20) & 0xFFFF) as usize;
         (0..count).map(|index| first + 40 * index).find_map(|entry| {
             // SAFETY: an entry of the section table `at` has found, and the section it describes, which stays mapped.
             unsafe {
                 let own = (entry as *const [u8; 8]).read();
-                let [size, start] = ((entry + 8) as *const [u32; 2]).read_unaligned();
+                let [size, start, in_file] = ((entry + 8) as *const [u32; 3]).read_unaligned();
                 let same = own.starts_with(name) && own[name.len()..].iter().all(|&byte| byte == 0);
-                same.then(|| std::slice::from_raw_parts((self.base + start as usize) as *const u8, size as usize))
+                same.then(|| (std::slice::from_raw_parts((self.base + start as usize) as *const u8, size as usize), in_file as usize))
             }
         })
     }
@@ -104,6 +114,34 @@ impl Image {
             }
         }
     }
+}
+
+/// Whether the DLL in this file, which is not loaded, exports a function of this name.
+pub fn exports(file: &[u8], name: &[u8]) -> bool {
+    let number = |at: usize| Some(u32::from_le_bytes(file.get(at..at.checked_add(4)?)?.try_into().ok()?) as usize);
+    let find = || {
+        let header = number(0x3C)?;
+        if file.get(header..header.checked_add(4)?)? != b"PE\0\0" {
+            return None;
+        }
+        let (sections, options) = (number(header + 4)? >> 16, number(header + 20)? & 0xFFFF);
+        let in_file = |address: usize| {
+            (0..sections).find_map(|i| {
+                let section = header + 24 + options + 40 * i;
+                let (start, size, at) = (number(section + 12)?, number(section + 16)?, number(section + 20)?);
+                address.checked_sub(start).filter(|&inside| inside < size).map(|inside| at + inside)
+            })
+        };
+        let table = in_file(number(header + 24 + 112)?)?;
+        let (count, names) = (number(table + 24)?, in_file(number(table + 32)?)?);
+        let is_it = |i| {
+            let text = in_file(number(names + 4 * i)?)?;
+            let own = file.get(text..text + name.len() + 1)?;
+            Some(own.starts_with(name) && own.ends_with(&[0]))
+        };
+        Some((0..count.min(1 << 16)).any(|i| is_it(i).unwrap_or_default()))
+    };
+    find().unwrap_or_default()
 }
 
 /// # Safety

@@ -8,13 +8,17 @@ use std::ffi::{OsString, c_void};
 use std::io::{Error, Write as _};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
+mod first;
 mod game;
 mod gaps;
 mod keys;
 mod lock;
 mod memory;
+mod moved;
 mod pe;
+mod storage;
 mod system;
 mod view;
 
@@ -30,6 +34,9 @@ const XINPUT: &str = "xinput1_4.dll";
 const PLUGIN_LOADERS: [&str; 1] = ["vicehook.dll"];
 
 const DLL_PROCESS_ATTACH: u32 = 1;
+
+/// The folder the log lies in.
+static HOME: OnceLock<PathBuf> = OnceLock::new();
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -77,34 +84,74 @@ fn load_mods(dir: &Path) {
         return;
     }
     let files = entries.into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_file());
-    let (now, plugins) = without_plugins(mods_in_order(files));
+    let (mut now, plugins) = without_plugins(mods_in_order(files));
     let _ = std::fs::write(dir.join(LOG), format!("cnf-loader {}\n", env!("CARGO_PKG_VERSION")));
+    let _ = HOME.set(dir.to_path_buf());
     view::watch(dir, &mods);
-    if vise {
-        log(dir, &format!("{VISE}: next to {PROGRAM}, started by {XINPUT}"));
-    }
     game::fill_gaps(dir);
     let exports = game::exports();
-    let mut plugin_loader = None;
-    for path in now {
-        let loaded = load_and_log(dir, &path);
-        if loaded && is_plugin_loader(&path) {
-            plugin_loader = Some(name_of(&path));
-        }
-        if loaded && name_of(&path).eq_ignore_ascii_case(XINPUT) {
-            game::take_imports(XINPUT, &path);
-        }
+    let first = now.iter().position(|path| first::is_first(path)).map(|at| now.remove(at));
+    let rest = Rest { dir: dir.to_path_buf(), now, plugins, exports, vise };
+    let rest = match first {
+        Some(path) if load_and_log(dir, &path) => first::wait(&path, rest),
+        _ => Some(rest),
+    };
+    if let Some(rest) = rest {
+        rest.load(|_| true, "");
     }
-    for path in plugins {
-        match &plugin_loader {
-            Some(loader) => log(dir, &format!("{}: left to {loader}", name_of(&path))),
-            None => {
-                load_and_log(dir, &path);
+}
+
+/// The mods that are not loaded yet.
+struct Rest {
+    dir: PathBuf,
+    now: Vec<PathBuf>,
+    /// `.asi` files that a mod among them may load itself.
+    plugins: Vec<PathBuf>,
+    /// What cnf's DLLs exported before the first mod.
+    exports: Vec<usize>,
+    /// Whether VISE is there. It is loaded by its own DLL.
+    vise: bool,
+}
+
+impl Rest {
+    /// Loads those that `may` be loaded, which the mod `by` has decided. Whether VISE is one of them.
+    fn load(self, may: impl Fn(&Path) -> bool, by: &str) -> bool {
+        let dir = &self.dir;
+        let may = |path: &Path| {
+            let may = may(path);
+            if !may {
+                log(dir, &format!("{}: left out by {by}", name_of(path)));
+            }
+            may
+        };
+        let vise = self.vise && may(&dir.join(VISE));
+        if vise {
+            log(dir, &format!("{VISE}: next to {PROGRAM}, started by {XINPUT}"));
+        }
+        let mut plugin_loader = None;
+        for path in self.now.iter().filter(|path| may(path)) {
+            let loaded = load_and_log(dir, path);
+            if loaded && is_plugin_loader(path) {
+                plugin_loader = Some(name_of(path));
+            }
+            if loaded && name_of(path).eq_ignore_ascii_case(XINPUT) {
+                game::take_imports(XINPUT, path);
             }
         }
+        // One that loads the plugins itself asks nobody: it is left out with them, or takes all.
+        for path in &self.plugins {
+            match &plugin_loader {
+                Some(loader) => log(dir, &format!("{}: left to {loader}", name_of(path))),
+                None if may(path) => {
+                    load_and_log(dir, path);
+                }
+                None => {}
+            }
+        }
+        game::follow_exports(&self.exports);
+        game::watch();
+        vise
     }
-    game::follow_exports(&exports);
-    game::watch();
 }
 
 fn load_and_log(dir: &Path, path: &Path) -> bool {
@@ -118,6 +165,13 @@ fn load_and_log(dir: &Path, path: &Path) -> bool {
         log(dir, &format!("{}: finds the game by itself", name_of(&path)));
     }
     result.is_ok()
+}
+
+/// Adds a line to the log, from anywhere.
+fn note(line: &str) {
+    if let Some(dir) = HOME.get() {
+        log(dir, line);
+    }
 }
 
 /// Adds a line to the log in `dir`.

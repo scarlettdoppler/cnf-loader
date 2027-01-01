@@ -20,13 +20,19 @@ const OFF: &str = ".disabled";
 const VISE: &str = "VISE";
 const VISE_CORE: &str = "vise_core.dll";
 const VISE_START: [&str; 2] = ["xinput1_4.dll.off", "xinput1_4.dll"];
+/// VISE's own file of this name. Mods made for ViceHook load through it, and installers of mods know VISE by it.
+const VISE_HOOK: &str = "ViceHook.dll";
 /// What belongs to VISE in its download.
-const VISE_PARTS: [&str; 9] = [VISE_CORE, VISE_START[1], "vise.ini", "vise-bundle.json", "plugins", "profiles", "scripts", "licenses", "mods"];
+const VISE_PARTS: [&str; 10] = [VISE_CORE, VISE_START[1], VISE_HOOK, "vise.ini", "vise-bundle.json", "plugins", "profiles", "scripts", "licenses", "mods"];
 /// A name every plugin made for VISE has in it.
 const VISE_PLUGIN: &[u8] = b"vise_plugin_";
+/// The file that makes a folder in `packages` a mod for VISE.
+const PACKAGE: &str = "vise.mod.json";
+/// The folders in `mods` that VISE reads.
+const VISE_DATA: [&str; 7] = ["stream", "textures", "patches", "overrides", "ranges", "tables", "entries"];
 /// Names of Windows' DLLs under which a mod is loaded by launchers that have no folder for mods.
 const FOR_OTHERS: [&str; 6] = ["winmm.dll", "version.dll", "dinput8.dll", "dsound.dll", "winhttp.dll", "wininet.dll"];
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Loader {
@@ -55,16 +61,18 @@ pub enum Place {
     Mods,
     /// Next to `cnf.exe`: VISE itself.
     Beside,
-    /// `plugins` and `scripts`, for VISE.
+    /// `packages`, `plugins` and `scripts`, for VISE. A package is a folder.
+    Packages,
     Plugins,
     Scripts,
 }
 
 impl Place {
-    const fn folder(self) -> &'static str {
+    pub const fn folder(self) -> &'static str {
         match self {
             Self::Mods => "mods",
             Self::Beside => "",
+            Self::Packages => "packages",
             Self::Plugins => "plugins",
             Self::Scripts => "scripts",
         }
@@ -73,7 +81,7 @@ impl Place {
     const fn endings(self) -> &'static [&'static str] {
         match self {
             Self::Mods => &["dll", "asi"],
-            Self::Beside => &[],
+            Self::Beside | Self::Packages => &[],
             Self::Plugins => &["asi"],
             Self::Scripts => &["luau"],
         }
@@ -157,6 +165,11 @@ impl Folder {
         self.0.join(VISE_CORE).is_file() && VISE_START.iter().any(|name| self.0.join(name).is_file())
     }
 
+    /// Before 0.3.6 this program left one of VISE's files out.
+    pub fn vise_is_whole(&self) -> bool {
+        self.has_vise() && self.0.join(VISE_HOOK).is_file()
+    }
+
     pub fn mods(&self) -> Vec<Mod> {
         let log = fs::read_to_string(self.0.join("mods.log")).unwrap_or_default();
         let mut mods = self.mods_in(Place::Mods, &log);
@@ -164,6 +177,7 @@ impl Folder {
             let state = if log.lines().any(|line| line.starts_with(VISE_CORE)) { State::Loaded } else { State::New };
             let on = self.0.join(VISE_START[1]).is_file();
             mods.push(Mod { name: VISE.to_owned(), on, place: Place::Beside, version: version_of(&self.0.join(VISE_CORE)), state });
+            mods.extend(self.packages());
             mods.extend([Place::Plugins, Place::Scripts].into_iter().flat_map(|place| self.mods_in(place, &log)));
         }
         mods
@@ -177,9 +191,24 @@ impl Folder {
         mods
     }
 
+    /// Those that are switched off lie in a folder of their own, where VISE and its tools look for them.
+    fn packages(&self) -> Vec<Mod> {
+        let top = self.0.join(Place::Packages.folder());
+        let mut mods = Vec::new();
+        for (folder, on) in [(top.join(OFF), false), (top, true)] {
+            for path in paths_in(&folder).unwrap_or_default().into_iter().filter(|path| path.join(PACKAGE).is_file()) {
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                mods.push(Mod { name, on, place: Place::Packages, version: in_package(&path, "version"), state: State::Plugin(VISE.to_owned()) });
+            }
+        }
+        mods.sort_by_key(|one| one.name.to_lowercase());
+        mods
+    }
+
     fn file(&self, one: &Mod, on: bool) -> PathBuf {
         match one.place {
             Place::Beside => self.0.join(VISE_START[usize::from(on)]),
+            Place::Packages if !on => self.0.join(Place::Packages.folder()).join(OFF).join(&one.name),
             place if on => self.0.join(place.folder()).join(&one.name),
             place => self.0.join(place.folder()).join(format!("{}{OFF}", one.name)),
         }
@@ -189,7 +218,9 @@ impl Folder {
         if self.file(one, on).exists() {
             return Err(format!("{} is there twice, switched on and off. Remove one of the two files first.", one.name));
         }
-        fs::rename(self.file(one, !on), self.file(one, on)).map_err(|error| explain(&error))
+        let to = self.file(one, on);
+        fs::create_dir_all(to.parent().unwrap_or(&self.0)).map_err(|error| explain(&error))?;
+        fs::rename(self.file(one, !on), to).map_err(|error| explain(&error))
     }
 
     /// What goes when the mod is removed. Its settings stay.
@@ -247,32 +278,51 @@ impl Folder {
             added.mods = vec![VISE.to_owned()];
             return Ok(());
         }
-        // A mod may have a folder for each place, named as the place is.
-        let names_place = |folder: &PathBuf| [Place::Mods, Place::Plugins, Place::Scripts].iter().any(|place| folder.ends_with(place.folder()));
-        match folders.as_slice() {
+        let folder = match folders.as_slice() {
             [] if paths_in(top)?.iter().any(|path| is_vises_manager(path)) => {
                 return Err(self.not_vise(&format!("{name} is a mod manager of its own, not VISE.")));
             }
             [] if has_installer(top)? => {
-                return Err(format!("{name} has its own installer. Unpack it, start that and give it cnf's bin\\mods folder.").into());
+                return Err(format!("{name} has its own installer. Unpack it, start that and choose cnf.exe or its bin\\mods folder.").into());
             }
             [] => return Err(format!("There is no mod in {name}.").into()),
-            [_] => {}
-            several if several.iter().all(names_place) => {}
+            [folder] if makes_files(top, folder)? => {
+                return Err(format!("{name} has its own installer. Unpack it, start that and choose cnf.exe.").into());
+            }
+            [folder] => folder,
             several => {
                 let names: Vec<_> = several.iter().map(|path| path.file_name().unwrap_or_default().to_string_lossy()).collect();
                 return Err(format!("There is more than one folder with mods in {name}: {}. Drop the one you want.", names.join(", ")).into());
             }
+        };
+        let parts = parts_of(folder)?;
+        // Without a DLL it is models, textures or the like, which VISE reads.
+        let for_vise = parts.iter().any(|(_, place)| *place != Place::Mods) || !parts.iter().any(|(path, _)| place_of(path).is_some());
+        if for_vise && !self.has_vise() {
+            return Err(Refused::NeedsVise);
         }
-        for folder in &folders {
-            let places: Vec<Place> = paths_in(folder)?.iter().filter_map(|path| place_of(path)).collect();
-            let place = [Place::Plugins, Place::Mods].into_iter().find(|place| places.contains(place)).unwrap_or(Place::Scripts);
-            let to = self.folder_for(place)?;
-            let paths = paths_in(folder)?;
-            for path in paths.iter().filter(|path| !is_left_out(path, &paths)) {
-                copy(path, &to.join(path.file_name().unwrap_or_default()), added)?;
+        for (path, place) in &parts {
+            if *place == Place::Packages {
+                self.add_package(path, added)?;
+            } else {
+                copy(path, &self.folder_for(*place)?.join(path.file_name().unwrap_or_default()), added)?;
             }
         }
+        if added.mods.is_empty() {
+            added.mods.push(name.to_owned());
+        }
+        Ok(())
+    }
+
+    fn add_package(&self, path: &Path, added: &mut Added) -> Result<(), Refused> {
+        let name = package_name(path).ok_or_else(|| format!("{} in {} has no id.", PACKAGE, path.display()))?;
+        let one = Mod { name, on: true, place: Place::Packages, version: None, state: State::New };
+        // One that is switched off is replaced and stays off.
+        let off = self.file(&one, false);
+        let mut inside = Added::default();
+        copy(path, &if off.is_dir() { off } else { self.file(&one, true) }, &mut inside)?;
+        added.kept |= inside.kept;
+        added.mods.push(one.name);
         Ok(())
     }
 
@@ -333,6 +383,20 @@ fn has_installer(top: &Path) -> Result<bool, String> {
         [only] if only.is_dir() => has_installer(only),
         _ => Ok(program),
     }
+}
+
+/// Whether the installer next to a mod does more than copy it: it comes with programs of its own, in a folder without mods.
+fn makes_files(top: &Path, folder: &Path) -> Result<bool, String> {
+    let paths = paths_in(top)?;
+    if let [only] = paths.as_slice()
+        && only.is_dir()
+        && only != folder
+    {
+        return makes_files(only, folder);
+    }
+    let is_program = |path: &PathBuf| path.is_file() && has_extension(path, &["exe", "ps1", "py"]);
+    let has_programs = |path: &&PathBuf| path.is_dir() && named_as(path).is_none() && paths_in(path).is_ok_and(|paths| paths.iter().any(is_program));
+    Ok(has_installer(top)? && paths.iter().any(|path| has_programs(&path)))
 }
 
 fn paths_in(folder: &Path) -> Result<Vec<PathBuf>, String> {
@@ -414,17 +478,82 @@ fn reason(text: &str) -> &str {
     text.rsplit_once(" (os error ").map_or(text, |(text, _)| text)
 }
 
+/// What a folder has for each place: the files and folders, and where they go. Empty if there is no mod in it.
+fn parts_of(folder: &Path) -> Result<Vec<(PathBuf, Place)>, String> {
+    if folder.join(PACKAGE).is_file() {
+        return Ok(vec![(folder.to_path_buf(), Place::Packages)]);
+    }
+    let paths = paths_in(folder)?;
+    let (own, mut parts) = (main_place(&paths), Vec::new());
+    for path in paths.iter().filter(|path| !is_left_out(path, &paths)) {
+        match (named_as(path), own) {
+            // Next to a DLL they are folders of that mod, apart from these two.
+            (Some(place), Some(Place::Mods)) if !matches!(place, Place::Mods | Place::Packages) => parts.push((path.clone(), Place::Mods)),
+            (Some(place), _) => {
+                let inside = paths_in(path)?;
+                let all = inside.iter().filter(|path| !is_left_out(path, &inside)).cloned();
+                match place {
+                    Place::Packages => parts.extend(all.filter(|path| path.join(PACKAGE).is_file()).map(|path| (path, place))),
+                    Place::Mods => parts.extend(all.map(|path| if place_of(&path) == Some(Place::Plugins) { (path, Place::Plugins) } else { (path, place) })),
+                    _ => parts.extend(all.map(|path| (path, main_place(&inside).unwrap_or(place)))),
+                }
+            }
+            (None, Some(own)) => parts.push((path.clone(), own)),
+            (None, None) => {}
+        }
+    }
+    Ok(parts)
+}
+
+/// Where files that lie together belong. None if there is no mod among them.
+fn main_place(paths: &[PathBuf]) -> Option<Place> {
+    let places: Vec<Place> = paths.iter().filter_map(|path| place_of(path)).collect();
+    [Place::Plugins, Place::Mods, Place::Scripts].into_iter().find(|place| places.contains(place))
+}
+
+/// The place a folder is named after, if something for that place is in it.
+fn named_as(folder: &Path) -> Option<Place> {
+    let paths = if folder.is_dir() { paths_in(folder).ok()? } else { return None };
+    let name = folder.file_name()?;
+    let is_data = |path: &PathBuf| path.is_dir() && path.file_name().is_some_and(|name| VISE_DATA.iter().any(|data| name.eq_ignore_ascii_case(data)));
+    let place = [Place::Mods, Place::Packages, Place::Plugins, Place::Scripts].into_iter().find(|place| name.eq_ignore_ascii_case(place.folder()))?;
+    let has_some = match place {
+        Place::Packages => paths.iter().any(|path| path.join(PACKAGE).is_file()),
+        Place::Mods => main_place(&paths).is_some() || paths.iter().any(is_data),
+        Place::Scripts => has_script(&paths),
+        _ => main_place(&paths).is_some(),
+    };
+    has_some.then_some(place)
+}
+
+fn has_script(paths: &[PathBuf]) -> bool {
+    paths.iter().any(|path| if path.is_dir() { paths_in(path).is_ok_and(|paths| has_script(&paths)) } else { has_extension(path, &["luau"]) })
+}
+
+/// The name VISE knows a package by, which is also that of its folder.
+fn package_name(folder: &Path) -> Option<String> {
+    let is_name =
+        |name: &String| name.starts_with(|first: char| first.is_ascii_alphanumeric()) && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c));
+    in_package(folder, "id").filter(is_name)
+}
+
+/// A text from a package's description.
+fn in_package(folder: &Path, key: &str) -> Option<String> {
+    let text = fs::read_to_string(folder.join(PACKAGE)).ok()?;
+    let value = text.split_once(&format!("\"{key}\""))?.1.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    Some(value.split_once('"')?.0.to_owned())
+}
+
 /// The folders nearest to the top with a mod in them.
 fn folders_with_mods(top: &Path) -> Result<Vec<PathBuf>, String> {
     let mut level = vec![top.to_path_buf()];
     while !level.is_empty() {
         let (mut found, mut below) = (Vec::new(), Vec::new());
         for folder in level {
-            let paths = paths_in(&folder)?;
-            if paths.iter().any(|path| place_of(path).is_some()) {
+            below.extend(paths_in(&folder)?.into_iter().filter(|path| path.is_dir()));
+            if !parts_of(&folder)?.is_empty() {
                 found.push(folder);
             }
-            below.extend(paths.into_iter().filter(|path| path.is_dir()));
         }
         if !found.is_empty() {
             return Ok(found);
@@ -622,6 +751,74 @@ mod tests {
         fs::write(above.join("installed/Mod 2/Install.bat"), "").expect("a file");
         assert!(because(folder.add(&above.join("installed"))).contains("own installer"));
         assert!(folder.add(&above.join("setup.exe")).is_err());
+        // As Leonida Outfitters comes: the mod is there, its installer makes the rest.
+        for file in ["mods/a.dll", "setup/easy.py", "Install.bat"] {
+            fs::create_dir_all(above.join("makes").join(file).parent().expect("above")).expect("a folder");
+            fs::write(above.join("makes").join(file), "").expect("a file");
+        }
+        assert!(because(folder.add(&above.join("makes"))).contains("own installer"));
+        fs::remove_dir_all(above.join("makes/setup")).expect("deleted");
+        assert_eq!(folder.add(&above.join("makes")).expect("added").mods, ["a.dll"]);
+        fs::remove_dir_all(above).expect("deleted");
+    }
+
+    /// As Parq comes: `bin` with a part for each place.
+    #[test]
+    fn an_archive_laid_out_like_cnfs_folder_is_added_whole() {
+        let folder = folder("whole");
+        let above = folder.path().parent().expect("above").to_path_buf();
+        let write = |path: &str, text: &str| {
+            let path = above.join(path);
+            fs::create_dir_all(path.parent().expect("above")).expect("a folder");
+            fs::write(path, text).expect("a file");
+        };
+        write("new/README.md", "");
+        write("new/bin/packages/vise_parq/vise.mod.json", r#"{ "schema": "vise.mod.v1", "id": "vise_parq", "version": "0.4.4-alpha" }"#);
+        write("new/bin/packages/vise_parq/scripts/vise_parq.luau", "1");
+        write("new/bin/packages/vise_parq/plugins/vise-plate.asi", "..vise_plugin_start..");
+        write("new/bin/plugins/vise-parq-garage.asi", "..vise_plugin_start..");
+        write("new/bin/mods/stream/addon/sign.ydr", "1");
+        let zip = above.join("parq.zip");
+        let tar = Command::new(r"C:\Windows\System32\tar.exe").arg("-a").arg("-cf").arg(&zip).arg("-C").arg(above.join("new")).arg(".").status();
+        assert!(tar.expect("tar runs").success());
+        assert_eq!(folder.add(&zip), Err(Refused::NeedsVise));
+        assert_eq!(files(folder.path()), ["cnf.exe"], "nothing is added in part");
+
+        write("bin/vise_core.dll", "1");
+        write("bin/xinput1_4.dll", "1");
+        let mut names = folder.add(&zip).expect("added").mods;
+        names.sort();
+        assert_eq!(names, ["vise-parq-garage.asi", "vise_parq"]);
+        for file in [
+            "packages/vise_parq/scripts/vise_parq.luau",
+            "packages/vise_parq/plugins/vise-plate.asi",
+            "plugins/vise-parq-garage.asi",
+            "mods/stream/addon/sign.ydr",
+        ] {
+            assert!(folder.path().join(file).is_file(), "{file}");
+        }
+        assert!(!folder.path().join("README.md").exists());
+        let parq = || folder.mods().into_iter().find(|one| one.place == Place::Packages).expect("it is listed");
+        assert_eq!((parq().name.as_str(), parq().on, parq().version.as_deref()), ("vise_parq", true, Some("0.4.4-alpha")));
+        folder.switch(&parq(), false).expect("off");
+        assert!(!parq().on && folder.path().join("packages/.disabled/vise_parq/vise.mod.json").is_file());
+        write("new/bin/packages/vise_parq/scripts/vise_parq.luau", "2");
+        // The package on its own is an update, and it stays off.
+        folder.add(&above.join("new/bin/packages/vise_parq")).expect("added");
+        assert!(!parq().on);
+        folder.switch(&parq(), true).expect("on");
+        assert_eq!(fs::read(folder.path().join("packages/vise_parq/scripts/vise_parq.luau")).expect("the script"), b"2");
+        assert_eq!(folder.files_of(&parq()), [folder.path().join("packages/vise_parq")]);
+
+        // Only models: for VISE as well.
+        write("models/mods/stream/addon/car.yft", "1");
+        assert_eq!(folder.add(&above.join("models")).expect("added").mods, ["models"]);
+        assert!(folder.path().join("mods/stream/addon/car.yft").is_file());
+        // A plugin with a script next to it.
+        write("next/plug.asi", "..vise_plugin_start..");
+        write("next/scripts/lib/plug.luau", "1");
+        folder.add(&above.join("next")).expect("added");
+        assert!(folder.path().join("plugins/plug.asi").is_file() && folder.path().join("scripts/lib/plug.luau").is_file());
         fs::remove_dir_all(above).expect("deleted");
     }
 
@@ -647,14 +844,15 @@ mod tests {
         write("bin/mods/vise_core.dll", "1");
         write("bin/mods/xinput1_4.dll", "1");
 
-        for part in ["vise_core.dll", "xinput1_4.dll", "vise.ini", "plugins/vise-menu.asi", "scripts/a.luau", "profiles/p.json", "Install.cmd"] {
+        for part in ["vise_core.dll", "xinput1_4.dll", "ViceHook.dll", "vise.ini", "plugins/vise-menu.asi", "scripts/a.luau", "profiles/p.json", "Install.cmd"]
+        {
             write(&format!("VISE/{part}"), "1");
         }
         assert_eq!(folder.add(&above.join("VISE")).expect("added").mods, ["VISE"]);
         assert_eq!(files(&folder.mods_folder()), ["vise_core.dll.disabled", "xinput1_4.dll.disabled"]);
         fs::remove_dir_all(folder.mods_folder()).expect("deleted");
-        assert!(folder.has_vise());
-        assert_eq!(files(folder.path()), ["cnf.exe", "plugins", "profiles", "scripts", "vise.ini", "vise_core.dll", "xinput1_4.dll"]);
+        assert!(folder.vise_is_whole());
+        assert_eq!(files(folder.path()), ["ViceHook.dll", "cnf.exe", "plugins", "profiles", "scripts", "vise.ini", "vise_core.dll", "xinput1_4.dll"]);
         folder.add(&above.join("plugin.asi")).expect("added");
         write("both/plugins/b.asi", "..vise_plugin_start..");
         write("both/scripts/b.luau", "");

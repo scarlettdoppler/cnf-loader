@@ -52,7 +52,7 @@ fn bundle_in(sums: &str) -> Option<(String, String, String)> {
     })
 }
 
-fn sha256(file: &[u8]) -> String {
+pub fn sha256(file: &[u8]) -> String {
     let mut hash = [0; 32];
     // SAFETY: a handle that is always there, and a buffer of the size this hash has.
     let _ = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, file, &mut hash) };

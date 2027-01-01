@@ -149,6 +149,35 @@ fn a_mod_that_knows_cnf_is_left_to_itself() {
     assert!(read("mods.log").contains("\nknows_cnf.dll: finds the game by itself\n"));
 }
 
+/// A mod that decides about the others is loaded before them, and they wait for it: those it does not allow are never loaded, VISE among them.
+#[test]
+fn a_mod_decides_about_the_others() {
+    let dir = folder("first", "cnf.exe");
+    let copy = |from: &str, to: &str| {
+        std::fs::copy(built().join("examples").join(from), dir.join(to)).expect("a file");
+    };
+    copy("first_mod.dll", "mods/first_mod.dll");
+    copy("sample_mod.dll", "mods/allowed.dll");
+    copy("sample_mod.dll", "xinput1_4.dll");
+    copy("sample_mod.dll", "vise_core.dll");
+    let log = || std::fs::read_to_string(dir.join("mods.log")).expect("the log");
+    let answers = format!("mod first: false\nsame answers: true\npads from a mod: true\n{GAME}");
+
+    assert_eq!(run(&dir, "cnf.exe"), answers);
+    let first = log();
+    let lines: Vec<&str> = first.lines().skip(1).collect();
+    let left_out = |name: &str| format!("{name}: left out by first_mod.dll");
+    assert_eq!(lines[..5], ["first_mod.dll: loaded", &left_out("vise_core.dll"), "allowed.dll: loaded", &left_out("broken.dll"), &left_out("sample_mod.asi")]);
+    assert!(lines[5].starts_with("game: at "), "{first}");
+
+    std::fs::remove_file(dir.join("sample_mod.txt")).expect("left by the mod allowed");
+    std::fs::write(dir.join("all.txt"), "").expect("a file");
+    assert_eq!(run(&dir, "cnf.exe"), answers);
+    let all = log();
+    assert!(!all.contains("left out") && all.contains("\nsample_mod.asi: loaded\n"), "{all}");
+    assert!(all.contains("\nvise_core.dll: next to cnf.exe, started by xinput1_4.dll\n"), "{all}");
+}
+
 #[test]
 fn any_other_program_gets_only_the_functions() {
     let dir = folder("other", "other.exe");
