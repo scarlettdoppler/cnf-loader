@@ -4,7 +4,7 @@
 
 Mods with cnf support of their own work with the loader, for example the cnf version of [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls). In 0.3.1 the loader told them of the game before they had found it themselves, and they left out a part of what cnf needs: cnf closed when a controller was connected.
 
-Includes the changes of 0.3.1, which was a pre-release: mods that replace textures or models, such as [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos) and [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami), work.
+Includes the changes of 0.3.1, which was a pre-release: mods that replace textures or models work, such as [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos). With 0.3.0 the game could crash while loading with it. [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami) uses the same loader and is not tested yet.
 
 ### Update
 
