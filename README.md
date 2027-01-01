@@ -86,6 +86,7 @@ Tested in cnf `ee424ca0e9`. Other mods made for larp, VODKA, ViceHook or VISE ca
 | [VarIable Weather Everywhere](https://github.com/Adstar123/VarIable-Weather-Everywhere) | 0.2.4 | | Reported by a player |
 | [ExtendedShops](https://github.com/iMex6K/ExtendedShops) | 1.3.5 | VISE | Reported by a player. With Leonida Outfitters its NPC clothing is off |
 | [Superhuman](https://github.com/pbweb-studio/superhuman-mod) | 1.0.0 | VISE | Reported by a player |
+| [Kerosene](https://github.com/ACDevkit/Kerosene) | 0.15.6-alpha | | Drop its `larp.zip`, which has ViceHook in it. Turn VISE off, with it some functions are missing. Its menu opens with F7, or RB and D-pad left |
 | [truekeys](https://github.com/FiveNine/truekeys) | 0.7.1 | | Install it in the game's folder, then drop the `avrt.dll` of its release on the mod manager, or use [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0. Tested with the keyboard, not with the mouse |
 
 ### Loading, not fully tested
@@ -94,7 +95,6 @@ These load and the game runs with them. Their functions have not been tried yet.
 
 | Mod | Version | Needs | Notes |
 | --- | --- | --- | --- |
-| [Kerosene](https://github.com/ACDevkit/Kerosene) | 0.15.6-alpha | | The `larp.zip`, which has ViceHook in it. In cnf its menu key is F7, or RB and D-pad left. Tried together with VISE, some of its functions are off then |
 | [ViceGarage](https://github.com/vicegarage/vicegarage) | 0.6.1 | VISE | |
 | [ViceGaragePics](https://github.com/vicegarage/ViceGaragePics) | 0.4.1 | VISE | |
 | [ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats) | 0.5.0 | VISE | |
