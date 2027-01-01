@@ -77,9 +77,11 @@ Tested in cnf `ee424ca0e9`. Other mods made for larp, VODKA, ViceHook or VISE ca
 | [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami) | 1.3 | | Reported by a player. Has its own installer |
 | [Leonida Outfitters](https://github.com/SirReborn/leonida-outfitters) | 2.4.1 | VISE or ViceHook | Has its own installer, which takes 10 to 20 minutes. Tested with VISE |
 | [Parq](https://github.com/bagelshootingvertigo/vise-parq) | 0.4.4-alpha | VISE | With ViceGarage its phone messages are off, both change the same function |
-| [VIronMan](https://github.com/ApolloVulpez/VIronMan) | 0.3.1 | VISE | |
-| [Homestead](https://git.gtahub.st/seven/homestead) | | | Reported by several players. Also has an installer, which asks for the mods folder |
+| [VIronMan](https://github.com/ApolloVulpez/VIronMan) | 0.3.2 | VISE | |
+| [Homestead](https://git.gtahub.st/seven/homestead) | 0.6.1 | | Reported by several players. Also has an installer, which asks for the mods folder |
 | [VarIable Weather Everywhere](https://github.com/Adstar123/VarIable-Weather-Everywhere) | 0.2.4 | | Reported by a player |
+| [ExtendedShops](https://github.com/iMex6K/ExtendedShops) | 1.3.5 | VISE | Reported by a player. With Leonida Outfitters its NPC clothing is off |
+| [Superhuman](https://github.com/pbweb-studio/superhuman-mod) | 1.0.0 | VISE | Reported by a player |
 
 ### Loading, not fully tested
 
@@ -92,6 +94,12 @@ These load and the game runs with them. Their functions have not been tried yet.
 | [ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats) | 0.5.0 | VISE | |
 | [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) | 1.1.0 | | |
 | gta6_wheel | 0.3.0 | | Not tested with a wheel |
+
+### Not working
+
+| Mod | Version | Reason |
+| --- | --- | --- |
+| [Valoria Weather](https://github.com/Biscuitfr/Valoria-Weather) | 0.4.4 | Loads, but stays off. cnf uses the same weather functions, and the mod draws its snow through a graphics device that cnf does not create |
 
 VISE and ViceHook can conflict, use one of them at a time. VISE has a `ViceHook.dll` of its own next to `cnf.exe`, which belongs there.
 
