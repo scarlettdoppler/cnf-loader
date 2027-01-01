@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.7
+
+### Works now
+
+- Reported by players: [ExtendedShops](https://github.com/iMex6K/ExtendedShops) 1.3.5 and [Superhuman](https://github.com/pbweb-studio/superhuman-mod) 1.0.0, both with VISE. Drop the `.zip` on the mod manager.
+
+The [readme](https://github.com/scarlettdoppler/cnf-loader#mods) has the full list.
+
+### Mod manager
+
+- **Mods made for ViceHook** go to `bin\plugins` if VISE is installed, where VISE loads them. Before, they were put in `bin\mods` and did not load. Drop such a mod again to move it.
+
 ## 0.3.6
 
 Mods that add textures no longer end the game, and the mod manager adds more kinds of downloads and makes reports.

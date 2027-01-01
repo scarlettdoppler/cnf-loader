@@ -89,6 +89,7 @@ These load and the game runs with them. Their functions have not been tried yet.
 
 | Mod | Version | Needs | Notes |
 | --- | --- | --- | --- |
+| [Kerosene](https://github.com/ACDevkit/Kerosene) | 0.15.6-alpha | | The `larp.zip`, which has ViceHook in it. In cnf its menu key is F7, or RB and D-pad left. Tried together with VISE, some of its functions are off then |
 | [ViceGarage](https://github.com/vicegarage/vicegarage) | 0.6.1 | VISE | |
 | [ViceGaragePics](https://github.com/vicegarage/ViceGaragePics) | 0.4.1 | VISE | |
 | [ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats) | 0.5.0 | VISE | |
