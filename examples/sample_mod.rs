@@ -1,5 +1,7 @@
 //! A small mod. Its `DllMain` leaves `sample_mod.txt` beside the program it was loaded into, and it asks Windows to report loaded DLLs. When the game is
 //! reported it looks for it in each way mods do and writes what it finds to `sample_mod.game.txt`.
+//!
+//! Under the name `xinput1_4.dll` it is what VISE has in that place: it gives the program the state of pads, and a thread of it loads `vise_core.dll`.
 
 use std::ffi::c_void;
 use std::fmt::Write as _;
@@ -40,6 +42,7 @@ type Register = unsafe extern "system" fn(u32, Watcher, *mut c_void, *mut usize)
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CloseHandle(handle: *mut c_void) -> i32;
+    fn CreateThread(security: usize, stack: usize, start: extern "system" fn(usize) -> u32, argument: usize, flags: u32, id: usize) -> *mut c_void;
     fn CreateToolhelp32Snapshot(what: u32, process: u32) -> *mut c_void;
     fn GetCurrentProcess() -> *mut c_void;
     fn GetModuleFileNameW(module: usize, out: *mut u16, room: u32) -> u32;
@@ -48,6 +51,7 @@ unsafe extern "system" {
     fn GetProcAddress(module: usize, name: *const u8) -> usize;
     fn K32EnumProcessModules(process: *mut c_void, out: *mut usize, room: u32, needed: *mut u32) -> i32;
     fn K32GetModuleBaseNameW(process: *mut c_void, module: usize, out: *mut u16, room: u32) -> u32;
+    fn LoadLibraryW(name: *const u16) -> usize;
     fn Module32FirstW(snapshot: *mut c_void, out: *mut ModuleEntry) -> i32;
     fn Module32NextW(snapshot: *mut c_void, out: *mut ModuleEntry) -> i32;
     fn VirtualQuery(address: usize, out: *mut [usize; 6], size: usize) -> usize;
@@ -57,11 +61,39 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
+/// `XInputGetState`, exported with the number it has in Windows' DLL.
+#[unsafe(no_mangle)]
+pub extern "system" fn state_of_pad(_pad: u32, _state: *mut c_void) -> u32 {
+    0x5649_5345
+}
+
+#[used]
+#[unsafe(link_section = ".drectve")]
+static EXPORT: [u8; 40] = *b" /EXPORT:XInputGetState=state_of_pad,@2 ";
+
+/// The path of a loaded DLL.
+fn path_of(module: usize) -> std::path::PathBuf {
+    let mut text = [0u16; 1024];
+    // SAFETY: a loaded DLL, and a buffer of the size given.
+    let length = unsafe { GetModuleFileNameW(module, text.as_mut_ptr(), 1024) };
+    String::from_utf16_lossy(&text[..length as usize]).into()
+}
+
+extern "system" fn start_core(own: usize) -> u32 {
+    let core = path_of(own).with_file_name("vise_core.dll");
+    // SAFETY: a path that ends with a zero.
+    unsafe { LoadLibraryW(wide(&core.to_string_lossy()).as_ptr()) };
+    0
+}
+
 /// Called by Windows when the DLL is loaded, before the program's own code runs.
 #[unsafe(no_mangle)]
-pub extern "system" fn DllMain(_module: *mut c_void, reason: u32, _reserved: *mut c_void) -> i32 {
+pub extern "system" fn DllMain(module: *mut c_void, reason: u32, _reserved: *mut c_void) -> i32 {
     const DLL_PROCESS_ATTACH: u32 = 1;
-    if reason == DLL_PROCESS_ATTACH
+    if reason == DLL_PROCESS_ATTACH && path_of(module as usize).ends_with("xinput1_4.dll") {
+        // SAFETY: plain call; this DLL stays loaded.
+        unsafe { CreateThread(0, 0, start_core, module as usize, 0, 0) };
+    } else if reason == DLL_PROCESS_ATTACH
         && let Ok(program) = std::env::current_exe()
     {
         let _ = std::fs::write(program.with_file_name("sample_mod.txt"), "loaded\n");
@@ -121,6 +153,8 @@ unsafe fn look(name: &str, base: usize) -> String {
         let mut region = [0usize; 6];
         VirtualQuery(base + 0x1234, &mut region, 48);
         let _ = writeln!(found, "memory of a DLL: {}", region[1] == base && region[5] as u32 == 0x100_0000);
+        let pads = GetProcAddress(GetModuleHandleW(wide("XInput1_4.dll").as_ptr()), c"state_of_pad".as_ptr().cast());
+        let _ = writeln!(found, "pads from a mod: {}", pads != 0);
     }
     found
 }

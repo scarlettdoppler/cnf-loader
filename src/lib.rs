@@ -19,6 +19,10 @@ mod view;
 const PROGRAM: &str = "cnf.exe";
 const MODS: &str = "mods";
 const LOG: &str = "mods.log";
+/// VISE, a loader for mods of its own. It is installed next to `cnf.exe`, where its [`XINPUT`] starts it, and takes its plugins from `plugins` there.
+const VISE: &str = "vise_core.dll";
+/// The one DLL of Windows that cnf imports whose place a mod may take. Next to `cnf.exe` Windows sees to that, in the `mods` folder [`game::take_imports`].
+const XINPUT: &str = "xinput1_4.dll";
 /// Mods that load the `.asi` files beside them themselves.
 const PLUGIN_LOADERS: [&str; 1] = ["vicehook.dll"];
 
@@ -61,21 +65,29 @@ fn folder_of(module: *mut c_void) -> Option<PathBuf> {
     PathBuf::from(OsString::from_wide(&name[..len])).parent().map(Path::to_path_buf)
 }
 
-/// Loads the mods of `dir\mods` and writes what happened to `dir\mods.log`. Without that folder nothing is done.
+/// Loads the mods of `dir\mods` and writes what happened to `dir\mods.log`. Without that folder nothing is done, unless VISE is there.
 fn load_mods(dir: &Path) {
     let mods = dir.join(MODS);
-    let Ok(entries) = std::fs::read_dir(&mods) else {
+    let entries = std::fs::read_dir(&mods);
+    let vise = [VISE, XINPUT].iter().all(|name| dir.join(name).is_file());
+    if entries.is_err() && !vise {
         return;
-    };
-    let files = entries.flatten().map(|entry| entry.path()).filter(|path| path.is_file());
+    }
+    let files = entries.into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_file());
     let (now, plugins) = without_plugins(mods_in_order(files));
     let _ = std::fs::write(dir.join(LOG), format!("cnf-loader {}\n", env!("CARGO_PKG_VERSION")));
     view::watch(dir, &mods);
+    if vise {
+        log(dir, &format!("{VISE}: next to {PROGRAM}, started by {XINPUT}"));
+    }
     let mut plugin_loader = None;
     for path in now {
         let loaded = load_and_log(dir, &path);
         if loaded && is_plugin_loader(&path) {
             plugin_loader = Some(name_of(&path));
+        }
+        if loaded && name_of(&path).eq_ignore_ascii_case(XINPUT) {
+            game::take_imports(XINPUT, &path);
         }
     }
     for path in plugins {
@@ -124,9 +136,14 @@ fn mods_in_order(files: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
     mods
 }
 
+/// A path as Windows takes it.
+fn wide(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain([0]).collect()
+}
+
 /// Loads one DLL for as long as the process runs.
 fn load(path: &Path) -> Result<(), Error> {
-    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let name = wide(path);
     // SAFETY: a path that ends with a zero.
     if unsafe { LoadLibraryW(name.as_ptr()) }.is_null() { Err(Error::last_os_error()) } else { Ok(()) }
 }

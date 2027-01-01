@@ -10,6 +10,13 @@ unsafe extern "system" {
     fn AvRevertMmThreadCharacteristics(task: *mut c_void) -> i32;
 }
 
+#[link(name = "xinput1_4", kind = "raw-dylib")]
+unsafe extern "system" {
+    // By its number, as cnf does.
+    #[link_ordinal(2)]
+    fn XInputGetState(pad: u32, state: *mut [u8; 16]) -> u32;
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> *mut c_void;
@@ -81,5 +88,16 @@ fn main() {
         )
     };
     println!("same answers: {}", imported == system);
+    // SAFETY: a record of the size Windows' function fills.
+    let pad = unsafe { XInputGetState(3, &mut [0; 16]) };
+    println!("pads from a mod: {}", pad == 0x5649_5345);
+    // VISE starts on a thread of its own. cnf takes seconds before it maps the game.
+    let vise = program.with_file_name("vise_core.dll");
+    for _ in 0..500 {
+        if !vise.exists() || program.with_file_name("sample_mod.txt").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     game();
 }

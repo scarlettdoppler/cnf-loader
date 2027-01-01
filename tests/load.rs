@@ -47,10 +47,22 @@ fn run(dir: &Path, program: &str) -> String {
     String::from_utf8_lossy(&output.stdout).replace('\r', "")
 }
 
+/// What the sample mod finds of the game.
+const FOUND: &str = "\
+reported: larp-image-1234567805000000.dll
+in the module list: 1
+base name: larp-image-1234567805000000.dll
+its file is there: true
+by name: true
+by address: true
+in a snapshot: 1
+memory of a DLL: true
+";
+
 #[test]
 fn mods_are_loaded_into_cnf_before_its_own_code() {
     let dir = folder("load", "cnf.exe");
-    assert_eq!(run(&dir, "cnf.exe"), format!("mod first: true\nsame answers: true\n{GAME}"));
+    assert_eq!(run(&dir, "cnf.exe"), format!("mod first: true\nsame answers: true\npads from a mod: false\n{GAME}"));
     let log = std::fs::read_to_string(dir.join("mods.log")).expect("the log");
     let lines: Vec<&str> = log.lines().collect();
     assert_eq!(lines.len(), 4, "{log}");
@@ -65,25 +77,42 @@ fn a_mod_finds_the_game_in_every_way_it_would_under_larp() {
     let dir = folder("game", "cnf.exe");
     run(&dir, "cnf.exe");
     let found = std::fs::read_to_string(dir.join("sample_mod.game.txt")).expect("the game was reported");
-    let expected = "\
-reported: larp-image-1234567805000000.dll
-in the module list: 1
-base name: larp-image-1234567805000000.dll
-its file is there: true
-by name: true
-by address: true
-in a snapshot: 1
-memory of a DLL: true
-";
-    assert_eq!(found, expected);
+    assert_eq!(found, format!("{FOUND}pads from a mod: false\n"));
     let file = dir.join("cnf-loader/larp-image-1234567805000000.dll");
     assert_eq!(std::fs::read_to_string(file).expect("the game's file"), "the game's file");
+}
+
+/// VISE's own install: nothing of it is in the `mods` folder, which does not even have to be there.
+#[test]
+fn vise_finds_the_game_next_to_the_program() {
+    let dir = folder("vise", "cnf.exe");
+    std::fs::remove_dir_all(dir.join("mods")).expect("no mods");
+    for name in ["xinput1_4.dll", "vise_core.dll"] {
+        std::fs::copy(built().join("examples/sample_mod.dll"), dir.join(name)).expect("a file");
+    }
+    assert!(run(&dir, "cnf.exe").ends_with(&format!("pads from a mod: true\n{GAME}")));
+    let found = std::fs::read_to_string(dir.join("sample_mod.game.txt")).expect("the game was reported");
+    assert_eq!(found, format!("{FOUND}pads from a mod: true\n"));
+    let log = std::fs::read_to_string(dir.join("mods.log")).expect("the log");
+    assert!(log.contains("\nvise_core.dll: next to cnf.exe, started by xinput1_4.dll\n"), "{log}");
+}
+
+/// The same files in the `mods` folder: the program gets the pads from the mod there.
+#[test]
+fn vise_finds_the_game_from_the_mods_folder() {
+    let dir = folder("vise-in-mods", "cnf.exe");
+    for name in ["xinput1_4.dll", "vise_core.dll"] {
+        std::fs::copy(built().join("examples/sample_mod.dll"), dir.join("mods").join(name)).expect("a file");
+    }
+    assert_eq!(run(&dir, "cnf.exe"), format!("mod first: true\nsame answers: true\npads from a mod: true\n{GAME}"));
+    let found = std::fs::read_to_string(dir.join("sample_mod.game.txt")).expect("the game was reported");
+    assert_eq!(found, format!("{FOUND}pads from a mod: true\n"));
 }
 
 #[test]
 fn any_other_program_gets_only_the_functions() {
     let dir = folder("other", "other.exe");
-    assert_eq!(run(&dir, "other.exe"), format!("mod first: false\nsame answers: true\n{GAME}"));
+    assert_eq!(run(&dir, "other.exe"), format!("mod first: false\nsame answers: true\npads from a mod: false\n{GAME}"));
     assert!(!dir.join("mods.log").exists());
 }
 

@@ -100,8 +100,11 @@ unsafe extern "system" {
     fn LdrUnregisterDllNotification(cookie: usize) -> i32;
 }
 
-/// The folders whose DLLs are mods: the mods folder, and the one for temporary files, from which a plugin loader may run copies. In lower case.
-static FOLDERS: OnceLock<[String; 2]> = OnceLock::new();
+/// How the paths of mods begin, in lower case: the mods folder, the one for temporary files, from which a plugin loader may run copies, and VISE with the
+/// folder of its plugins next to the program.
+static PLACES: OnceLock<[String; 4]> = OnceLock::new();
+/// A mod that stands for a DLL of Windows, with the DLL's name.
+static REPLACED: OnceLock<(&str, usize)> = OnceLock::new();
 /// The folder of the loader.
 static HOME: OnceLock<PathBuf> = OnceLock::new();
 static GAME: OnceLock<Game> = OnceLock::new();
@@ -164,10 +167,16 @@ fn game_at(module: usize) -> Option<&'static Game> {
     GAME.get().filter(|game| game.base == module)
 }
 
-/// From now on each DLL that is loaded from `home\mods` or the folder for temporary files gets this file's functions, before its own code runs.
+/// Mods that ask for the DLL of this name get `module`.
+pub fn replaced(name: &'static str, module: usize) {
+    let _ = REPLACED.set((name, module));
+}
+
+/// From now on each DLL that is loaded from one of the [`PLACES`] gets this file's functions, before its own code runs.
 pub fn watch(home: &Path, mods: &Path) {
-    let lower = |path: &Path| format!("{}\\", path.to_string_lossy().trim_end_matches('\\').to_lowercase());
-    let _ = FOLDERS.set([lower(mods), lower(&std::env::temp_dir())]);
+    let lower = |path: &Path| path.to_string_lossy().trim_end_matches('\\').to_lowercase();
+    let folder = |path: &Path| format!("{}\\", lower(path));
+    let _ = PLACES.set([folder(mods), folder(&std::env::temp_dir()), folder(&home.join("plugins")), lower(&home.join(crate::VISE))]);
     let _ = HOME.set(home.to_path_buf());
     let mut cookie = 0;
     // SAFETY: a function that stays loaded: Windows never unloads a DLL the program itself imports.
@@ -184,7 +193,7 @@ unsafe extern "system" fn on_load(reason: u32, report: *const Report, _: *mut c_
         unsafe {
             let path = &*(*report).path;
             let path = String::from_utf16_lossy(std::slice::from_raw_parts(path.text, usize::from(path.bytes) / 2)).to_lowercase();
-            if FOLDERS.get().is_some_and(|folders| folders.iter().any(|folder| path.starts_with(folder)))
+            if PLACES.get().is_some_and(|places| places.iter().any(|place| path.starts_with(place)))
                 && let Some(image) = Image::at((*report).base)
             {
                 image.replace_imports(|name, _| function(name));
@@ -392,38 +401,44 @@ unsafe extern "system" fn modules_ex(process: Handle, out: *mut usize, room: u32
     }
 }
 
-/// The game, if a text that ends with a zero is its name.
-unsafe fn game_named_w(name: *const u16) -> Option<&'static Game> {
-    let game = GAME.get().filter(|_| !name.is_null())?;
-    // SAFETY: a text that ends with a zero.
-    let text = unsafe { std::slice::from_raw_parts(name, (0..).take_while(|&i| *name.add(i) != 0).count()) };
-    game.is_named(&String::from_utf16_lossy(text)).then_some(game)
+/// The game, or the mod that stands for a DLL of Windows, if `name` is its name.
+fn named(name: &str) -> Option<usize> {
+    let game = GAME.get().filter(|game| game.is_named(name)).map(|game| game.base);
+    game.or_else(|| REPLACED.get().filter(|(own, _)| own.eq_ignore_ascii_case(name)).map(|&(_, module)| module))
 }
 
-unsafe fn game_named_a(name: *const u8) -> Option<&'static Game> {
-    let game = GAME.get().filter(|_| !name.is_null())?;
+/// The same for a text that ends with a zero.
+unsafe fn named_w(name: *const u16) -> Option<usize> {
+    if name.is_null() {
+        return None;
+    }
     // SAFETY: a text that ends with a zero.
-    let text = unsafe { CStr::from_ptr(name.cast()) };
-    game.is_named(&text.to_string_lossy()).then_some(game)
+    let text = unsafe { std::slice::from_raw_parts(name, (0..).take_while(|&i| *name.add(i) != 0).count()) };
+    named(&String::from_utf16_lossy(text))
+}
+
+unsafe fn named_a(name: *const u8) -> Option<usize> {
+    // SAFETY: a text that ends with a zero, if there is one.
+    (!name.is_null()).then(|| unsafe { CStr::from_ptr(name.cast()) }).and_then(|text| named(&text.to_string_lossy()))
 }
 
 unsafe extern "system" fn handle_a(name: *const u8) -> usize {
     // SAFETY: the caller's argument.
-    unsafe { game_named_a(name).map_or_else(|| GetModuleHandleA(name), |game| game.base) }
+    unsafe { named_a(name).unwrap_or_else(|| GetModuleHandleA(name)) }
 }
 
 unsafe extern "system" fn handle_w(name: *const u16) -> usize {
     // SAFETY: the caller's argument.
-    unsafe { game_named_w(name).map_or_else(|| GetModuleHandleW(name), |game| game.base) }
+    unsafe { named_w(name).unwrap_or_else(|| GetModuleHandleW(name)) }
 }
 
 unsafe extern "system" fn handle_ex_a(flags: u32, what: *const u8, out: *mut usize) -> i32 {
     // SAFETY: the caller's arguments; `what` is an address, not a text, if the flag says so.
     unsafe {
-        let game = if flags & FROM_ADDRESS != 0 { GAME.get().filter(|game| game.holds(what as usize)) } else { game_named_a(what) };
-        match game {
-            Some(game) if !out.is_null() => {
-                out.write(game.base);
+        let module = if flags & FROM_ADDRESS != 0 { GAME.get().filter(|game| game.holds(what as usize)).map(|game| game.base) } else { named_a(what) };
+        match module {
+            Some(module) if !out.is_null() => {
+                out.write(module);
                 1
             }
             _ => GetModuleHandleExA(flags, what, out),
@@ -434,10 +449,10 @@ unsafe extern "system" fn handle_ex_a(flags: u32, what: *const u8, out: *mut usi
 unsafe extern "system" fn handle_ex_w(flags: u32, what: *const u16, out: *mut usize) -> i32 {
     // SAFETY: the caller's arguments; `what` is an address, not a text, if the flag says so.
     unsafe {
-        let game = if flags & FROM_ADDRESS != 0 { GAME.get().filter(|game| game.holds(what as usize)) } else { game_named_w(what) };
-        match game {
-            Some(game) if !out.is_null() => {
-                out.write(game.base);
+        let module = if flags & FROM_ADDRESS != 0 { GAME.get().filter(|game| game.holds(what as usize)).map(|game| game.base) } else { named_w(what) };
+        match module {
+            Some(module) if !out.is_null() => {
+                out.write(module);
                 1
             }
             _ => GetModuleHandleExW(flags, what, out),
