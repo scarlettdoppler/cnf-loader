@@ -2,8 +2,27 @@
 
 ## 0.3.4
 
-- **Mods that read the keyboard with a hook**, such as WorldSmith Trainer, get the keys while the game's window is in front. Before, the menu opened but could not be moved through with the keyboard. Keys the mod uses do not reach the game.
-- **Manager:** a mod that comes in several forms in one package is added once. Install scripts for other launchers and text files such as readmes are left out.
+The official versions of more mods work in cnf. These are all changes since 0.3.2, including those of the pre-release 0.3.3.
+
+### Works now
+
+- **[VISE](https://github.com/letilav0/VISE) 1.2.6:** phone apps, HUD and the other functions it turned off in cnf. Saving no longer closes the game with mods that keep data in saves.
+- **[JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls) 1.7.0-rc.2:** the official version, with mouse and keyboard. On the start screen press Space. Enter can be added in its F2 menu, under Menu select. Use this version, 1.6.0 can crash at the start.
+- **[WorldSmith Trainer](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) 2026.12.30:** its menu (F8) can be used with the keyboard.
+
+[Real Car Logos](https://github.com/robin00795/gta6-real-car-logos) 2.3 and [ViceHook](https://github.com/0x000NULL/vicehook) 0.39.0 with ViceMenu worked before.
+
+### Not tested
+
+- **[ViceGarage](https://github.com/vicegarage/vicegarage):** the two errors in VISE that stopped it in cnf are gone, the mod itself is not tested.
+- **[Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami):** uses the same loader as Real Car Logos.
+
+### Changes
+
+- A mod that calls a console function cnf does not have gets "not available" back. Before, cnf closed the game. `mods.log` lists each such call.
+- Mods that compare the beginning of the game's lock function find it unchanged.
+- Mods that read the keyboard with a hook get the keys while the game's window is in front.
+- Manager: a zip with the same mod in several forms adds it once. Install scripts for other launchers and readmes are left out.
 
 ### Update
 
@@ -14,18 +33,7 @@
 
 ## 0.3.3
 
-Official versions of mods work that needed a cnf version of their own before.
-
-- **VISE 1.2.6:** phone apps, HUD and the other functions it turned off in cnf work. A save no longer closes the game with mods that keep data in saves. ViceGarage needs both, it is not tested itself.
-- **JF PC Native Controls:** the official 1.7.0-rc.2 starts and sets up its controls, seen with a controller connected. Starting without one and turning the camera with the mouse are not tested yet. 1.6.0 still crashes without a controller, which is an error of its own.
-- **All mods:** a mod that calls a console function cnf does not have gets "not available" back. Before, cnf closed the game. `mods.log` lists each such call.
-
-### Update
-
-1. Close cnf and start the new `cnf-mods.exe`. If it does not find cnf, press Change and choose `cnf.exe`.
-2. Press Update.
-
-`avrt.dll` is only needed for installing by hand.
+Pre-release. Its changes are listed under 0.3.4.
 
 ## 0.3.2
 

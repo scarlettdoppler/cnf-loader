@@ -41,7 +41,8 @@ Delete `avrt.dll` from the `bin` folder. cnf then uses the original in `C:\Windo
 | [VISE](https://github.com/letilav0/VISE) 1.2.6 with its menu and scripts | works. The game froze once after changing the character's model |
 | [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos) 2.3 | works |
 | [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami) 1.3 | same loader as Real Car Logos, not tested with its own files |
-| [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls) 1.7.0-rc.2 | works. Its menu select is the left mouse button or Space, Enter can be added in its F2 menu. 1.6.0 can crash at the start |
+| [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls) 1.7.0-rc.2 | works. Space on the start screen, Enter can be added in its F2 menu under Menu select. 1.6.0 can crash at the start |
+| [WorldSmith Trainer](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) 2026.12.30 | works |
 | [ViceGarage](https://github.com/vicegarage/vicegarage) 0.6.1 | needs VISE, not tested |
 | gta6_wheel 0.3.0 | loads and finds the game, not tested with a wheel |
 | [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0 | loads |
