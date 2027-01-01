@@ -2,7 +2,7 @@
 
 ## 0.3.1
 
-Fixes mods that replace textures or models, for example [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos). In 0.3.0 they loaded, but their textures and models did not reach the game.
+Fixes mods that replace textures or models, for example [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos) and [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami). In 0.3.0 they loaded, but their textures and models did not reach the game.
 
 ### Changes
 
@@ -17,12 +17,12 @@ Fixes mods that replace textures or models, for example [Real Car Logos](https:/
 
 `avrt.dll` is only needed for installing by hand.
 
-### Real Car Logos
+### Real Car Logos and Welcome to Miami
 
 1. Unpack the mod anywhere except the `mods` folder and run its `Install.bat`. Give it the game folder, then `bin\mods` in cnf's folder.
-2. Start cnf. If the old logos still show, empty the texture cache in the System tab of cnf's settings and start cnf again.
+2. Start cnf. If the old textures still show, empty the texture cache in the System tab of cnf's settings and start cnf again.
 
-Its loader was tested in cnf `ee424ca0e9`, the mod with its own files was not. If it does not work, `bin\mods.log` and `bin\mods\carswap\carswap.log` show why.
+Both use the same loader. It was tested in cnf `ee424ca0e9`, the mods with their own files were not. If one does not work, `bin\mods.log` and `bin\mods\carswap\carswap.log` show why.
 
 ## 0.3.0
 
