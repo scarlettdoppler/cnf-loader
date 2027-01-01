@@ -22,8 +22,8 @@ fn built() -> &'static Path {
 }
 
 /// A new folder with the program under the name given, the DLL, and a `mods` folder with a mod, one switched off and one that is no DLL.
-fn folder(program: &str) -> PathBuf {
-    let dir = built().join("load-test").join(program);
+fn folder(test: &str, program: &str) -> PathBuf {
+    let dir = built().join("load-test").join(test);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("mods")).expect("a folder");
     let copy = |from: &str, to: &str| {
@@ -37,28 +37,53 @@ fn folder(program: &str) -> PathBuf {
     dir
 }
 
+/// What the program prints of the game it starts: the loader leaves no trace in it, and the program does not see it.
+const GAME: &str = "the game returns: 4321\nits code is back: true\nthe program sees it: false\n";
+
 fn run(dir: &Path, program: &str) -> String {
-    let output = Command::new(dir.join(program)).current_dir(dir).output().expect("the program starts");
+    std::fs::write(dir.join("game.exe"), "the game's file").expect("a file");
+    let output = Command::new(dir.join(program)).arg(dir.join("game.exe")).current_dir(dir).output().expect("the program starts");
     assert!(output.status.success(), "{output:?}");
     String::from_utf8_lossy(&output.stdout).replace('\r', "")
 }
 
 #[test]
 fn mods_are_loaded_into_cnf_before_its_own_code() {
-    let dir = folder("cnf.exe");
-    assert_eq!(run(&dir, "cnf.exe"), "mod first: true\nsame answers: true\n");
+    let dir = folder("load", "cnf.exe");
+    assert_eq!(run(&dir, "cnf.exe"), format!("mod first: true\nsame answers: true\n{GAME}"));
     let log = std::fs::read_to_string(dir.join("mods.log")).expect("the log");
     let lines: Vec<&str> = log.lines().collect();
-    assert_eq!(lines.len(), 3, "{log}");
+    assert_eq!(lines.len(), 4, "{log}");
     assert_eq!(lines[0], concat!("cnf-loader ", env!("CARGO_PKG_VERSION")));
     assert!(lines[1].starts_with("broken.dll: not loaded: ") && lines[1].contains("193"), "{log}");
     assert_eq!(lines[2], "sample_mod.asi: loaded");
+    assert_eq!(lines[3], "game: at 0x140000000, shown to mods as larp-image-1234567805000000.dll");
+}
+
+#[test]
+fn a_mod_finds_the_game_in_every_way_it_would_under_larp() {
+    let dir = folder("game", "cnf.exe");
+    run(&dir, "cnf.exe");
+    let found = std::fs::read_to_string(dir.join("sample_mod.game.txt")).expect("the game was reported");
+    let expected = "\
+reported: larp-image-1234567805000000.dll
+in the module list: 1
+base name: larp-image-1234567805000000.dll
+its file is there: true
+by name: true
+by address: true
+in a snapshot: 1
+memory of a DLL: true
+";
+    assert_eq!(found, expected);
+    let file = dir.join("cnf-loader/larp-image-1234567805000000.dll");
+    assert_eq!(std::fs::read_to_string(file).expect("the game's file"), "the game's file");
 }
 
 #[test]
 fn any_other_program_gets_only_the_functions() {
-    let dir = folder("other.exe");
-    assert_eq!(run(&dir, "other.exe"), "mod first: false\nsame answers: true\n");
+    let dir = folder("other", "other.exe");
+    assert_eq!(run(&dir, "other.exe"), format!("mod first: false\nsame answers: true\n{GAME}"));
     assert!(!dir.join("mods.log").exists());
 }
 

@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    fn GetProcAddress(module: usize, name: *const u8) -> usize;
     fn GetSystemDirectoryW(name: *mut u16, size: u32) -> u32;
     fn LoadLibraryW(name: *const u16) -> *mut c_void;
 }
@@ -31,7 +31,7 @@ fn find(name: &'static str) -> usize {
         return 0;
     }
     // SAFETY: a module that stays loaded, and a name that ends with a zero.
-    unsafe { GetProcAddress(module as *mut c_void, name.as_ptr()) as usize }
+    unsafe { GetProcAddress(module, name.as_ptr()) }
 }
 
 type Function = unsafe extern "system" fn(usize, usize, usize, usize, usize, usize) -> usize;

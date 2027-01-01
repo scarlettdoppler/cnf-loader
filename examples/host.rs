@@ -1,5 +1,6 @@
-//! A program that imports `avrt.dll` by name, as `cnf.exe` does. It prints whether the sample mod ran before it, and whether a call through the imported
-//! `avrt.dll` ends as the same call to the one in the system folder does.
+//! A program that does what `cnf.exe` does as far as the loader is concerned. It imports `avrt.dll` by name, and prints whether the sample mod ran before
+//! it and whether a call through the imported `avrt.dll` ends as the same call to the one in the system folder does. Then it maps a game itself and
+//! starts it, and prints what the game returns and whether the program itself sees it among its modules.
 
 use std::ffi::c_void;
 
@@ -11,8 +12,12 @@ unsafe extern "system" {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn GetCurrentProcess() -> *mut c_void;
     fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
+    fn K32EnumProcessModules(process: *mut c_void, out: *mut usize, room: u32, needed: *mut u32) -> i32;
     fn LoadLibraryW(name: *const u16) -> *mut c_void;
+    fn VirtualAlloc(address: *const c_void, size: usize, kind: u32, protection: u32) -> *mut c_void;
+    fn VirtualProtect(address: *const c_void, size: usize, protection: u32, old: *mut u32) -> i32;
 }
 
 type Set = unsafe extern "system" fn(*const u16, *mut u32) -> *mut c_void;
@@ -26,6 +31,36 @@ unsafe fn call(set: Set, revert: Revert) -> (bool, bool) {
     unsafe {
         let handle = set(task.as_ptr(), &mut index);
         (!handle.is_null(), revert(handle) != 0)
+    }
+}
+
+/// Maps an image with nothing in it but an entry point that returns the sum of its four arguments, and starts it.
+fn game() {
+    const BASE: usize = 0x1_4000_0000;
+    const SIZE: usize = 0x500_0000;
+    const ENTRY: usize = 0x1000;
+    const CODE: [u8; 12] = [0x48, 0x8D, 0x04, 0x11, 0x4C, 0x01, 0xC0, 0x4C, 0x01, 0xC8, 0xC3, 0xCC];
+    // SAFETY: new memory at a free address, written inside its bounds, and code that only adds.
+    unsafe {
+        let base = VirtualAlloc(BASE as *const c_void, SIZE, 0x3000, 0x04);
+        assert_eq!(base as usize, BASE, "{}", std::io::Error::last_os_error());
+        let put = |at: usize, bytes: &[u8]| ((BASE + at) as *mut u8).copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+        put(0, b"MZ");
+        put(0x3C, &0x80u32.to_le_bytes());
+        put(0x80, b"PE\0\0");
+        put(0x80 + 8, &0x1234_5678u32.to_le_bytes());
+        put(0x80 + 24, &0x20Bu16.to_le_bytes());
+        put(0x80 + 40, &(ENTRY as u32).to_le_bytes());
+        put(0x80 + 80, &(SIZE as u32).to_le_bytes());
+        put(ENTRY, &CODE);
+        let mut old = 0;
+        assert!(VirtualProtect((BASE + ENTRY) as *const c_void, 0x10000, 0x20, &mut old) != 0);
+        let entry = std::mem::transmute::<usize, extern "system" fn(usize, usize, usize, usize) -> usize>(BASE + ENTRY);
+        println!("the game returns: {}", entry(1, 20, 300, 4000));
+        println!("its code is back: {}", *((BASE + ENTRY) as *const [u8; 12]) == CODE);
+        let (mut modules, mut needed) = (vec![0usize; 1024], 0);
+        assert!(K32EnumProcessModules(GetCurrentProcess(), modules.as_mut_ptr(), 8 * 1024, &mut needed) != 0);
+        println!("the program sees it: {}", modules.contains(&BASE));
     }
 }
 
@@ -46,4 +81,5 @@ fn main() {
         )
     };
     println!("same answers: {}", imported == system);
+    game();
 }

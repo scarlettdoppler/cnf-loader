@@ -2,26 +2,31 @@
 //!
 //! `cnf.exe` imports `avrt.dll`, a DLL of Windows, by name only, and Windows looks for it beside the program first. This DLL takes that place: it passes
 //! every call on to Windows' own `avrt.dll` ([`system`]) and, before the program's first instruction runs, loads each `.dll` and `.asi` file of the
-//! `mods` folder beside it.
+//! `mods` folder beside it. It waits for the game ([`game`]) and shows it to the mods in the way they expect ([`view`]).
 
 use std::ffi::{OsString, c_void};
-use std::fmt::Write as _;
-use std::io::Error;
+use std::io::{Error, Write as _};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
+mod game;
+mod memory;
+mod pe;
 mod system;
+mod view;
 
 /// The only program mods are loaded into. Any other program in the same folder that imports `avrt.dll` just gets Windows' functions.
 const PROGRAM: &str = "cnf.exe";
 const MODS: &str = "mods";
 const LOG: &str = "mods.log";
+/// Mods that load the `.asi` files beside them themselves.
+const PLUGIN_LOADERS: [&str; 1] = ["vicehook.dll"];
 
 const DLL_PROCESS_ATTACH: u32 = 1;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn GetModuleFileNameW(module: *mut c_void, name: *mut u16, size: u32) -> u32;
+    fn GetModuleFileNameW(module: usize, name: *mut u16, size: u32) -> u32;
     fn LoadLibraryW(name: *const u16) -> *mut c_void;
 }
 
@@ -49,7 +54,7 @@ fn is_program() -> bool {
 fn folder_of(module: *mut c_void) -> Option<PathBuf> {
     let mut name = vec![0u16; 32_768];
     // SAFETY: a loaded module, and a buffer of the size given.
-    let len = unsafe { GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32) } as usize;
+    let len = unsafe { GetModuleFileNameW(module as usize, name.as_mut_ptr(), name.len() as u32) } as usize;
     if len == 0 || len >= name.len() {
         return None;
     }
@@ -58,19 +63,57 @@ fn folder_of(module: *mut c_void) -> Option<PathBuf> {
 
 /// Loads the mods of `dir\mods` and writes what happened to `dir\mods.log`. Without that folder nothing is done.
 fn load_mods(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir.join(MODS)) else {
+    let mods = dir.join(MODS);
+    let Ok(entries) = std::fs::read_dir(&mods) else {
         return;
     };
     let files = entries.flatten().map(|entry| entry.path()).filter(|path| path.is_file());
-    let mut log = format!("cnf-loader {}\n", env!("CARGO_PKG_VERSION"));
-    for path in mods_in_order(files) {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let _ = match load(&path) {
-            Ok(()) => writeln!(log, "{name}: loaded"),
-            Err(error) => writeln!(log, "{name}: not loaded: {error}"),
-        };
+    let (now, plugins) = without_plugins(mods_in_order(files));
+    let _ = std::fs::write(dir.join(LOG), format!("cnf-loader {}\n", env!("CARGO_PKG_VERSION")));
+    view::watch(dir, &mods);
+    let mut plugin_loader = None;
+    for path in now {
+        let loaded = load_and_log(dir, &path);
+        if loaded && is_plugin_loader(&path) {
+            plugin_loader = Some(name_of(&path));
+        }
     }
-    let _ = std::fs::write(dir.join(LOG), log);
+    for path in plugins {
+        match &plugin_loader {
+            Some(loader) => log(dir, &format!("{}: left to {loader}", name_of(&path))),
+            None => {
+                load_and_log(dir, &path);
+            }
+        }
+    }
+    game::watch();
+}
+
+fn load_and_log(dir: &Path, path: &Path) -> bool {
+    let result = load(path);
+    log(dir, &format!("{}: {}", name_of(path), result.as_ref().map_or_else(|error| format!("not loaded: {error}"), |()| "loaded".to_owned())));
+    result.is_ok()
+}
+
+/// Adds a line to the log in `dir`.
+fn log(dir: &Path, line: &str) {
+    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(dir.join(LOG)) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+fn is_plugin_loader(path: &Path) -> bool {
+    PLUGIN_LOADERS.iter().any(|name| name_of(path).eq_ignore_ascii_case(name))
+}
+
+/// The mods to load first, and the `.asi` files a mod among them loads itself once it is there.
+fn without_plugins(mods: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let has_loader = mods.iter().any(|path| is_plugin_loader(path));
+    mods.into_iter().partition(|path| !(has_loader && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("asi"))))
 }
 
 /// The `.dll` and `.asi` files among `files`, sorted by name without regard to case.
@@ -97,5 +140,14 @@ mod tests {
         let files = ["b.asi", "c.dll", "A.DLL", "off.dll.disabled", "c.ini", "dll"];
         let mods = mods_in_order(files.into_iter().map(PathBuf::from));
         assert_eq!(mods, ["A.DLL", "b.asi", "c.dll"].map(PathBuf::from));
+    }
+
+    #[test]
+    fn plugins_wait_for_the_mod_that_loads_them() {
+        let paths = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let (now, plugins) = without_plugins(paths(&["a.asi", "b.dll", "ViceHook.dll"]));
+        assert_eq!((now, plugins), (paths(&["b.dll", "ViceHook.dll"]), paths(&["a.asi"])));
+        let (now, plugins) = without_plugins(paths(&["a.asi", "b.dll"]));
+        assert_eq!((now, plugins), (paths(&["a.asi", "b.dll"]), paths(&[])));
     }
 }

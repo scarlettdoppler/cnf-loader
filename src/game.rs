@@ -1,0 +1,147 @@
+//! The moment the game begins.
+//!
+//! cnf maps the game itself, at the address it was linked for. This module sees that in cnf's calls of `VirtualProtect` and puts a jump on the game's entry
+//! point. When that is reached cnf is done with the game and none of its code has run: the bytes are put back, the mods are told, and the game goes on.
+
+use std::arch::naked_asm;
+use std::ffi::c_void;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use crate::memory::Region;
+use crate::pe::Image;
+use crate::view;
+
+const BASE: usize = 0x1_4000_0000;
+/// No other image cnf maps is as large.
+const SIZE_AT_LEAST: usize = 64 << 20;
+
+const MEM_COMMIT: u32 = 0x1000;
+const PAGE_EXECUTE_READWRITE: u32 = 0x40;
+const EXECUTABLE: u32 = 0xF0;
+const NOT_READABLE: u32 = 0x101;
+const JUMP: usize = 14;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn FlushInstructionCache(process: *mut c_void, address: *const c_void, size: usize) -> i32;
+    fn GetCurrentProcess() -> *mut c_void;
+    fn GetLastError() -> u32;
+    fn GetModuleHandleW(name: *const u16) -> usize;
+    fn SetLastError(error: u32);
+    fn VirtualProtect(address: *const c_void, size: usize, protection: u32, old: *mut u32) -> i32;
+    fn VirtualQuery(address: *const c_void, out: *mut Region, size: usize) -> usize;
+}
+
+type Protect = unsafe extern "system" fn(*const c_void, usize, u32, *mut u32) -> i32;
+
+/// What was in the place of [`protect`]: Windows' function, or that of a mod.
+static PROTECT: AtomicUsize = AtomicUsize::new(0);
+static WAITING: AtomicBool = AtomicBool::new(false);
+static ENTRY: Mutex<(usize, [u8; JUMP])> = Mutex::new((0, [0; JUMP]));
+
+/// Begins to watch the program. Called after the mods are loaded: one that puts a jump on the entry point too has to do so first.
+pub fn watch() {
+    // SAFETY: the program itself, which stays mapped.
+    let Some(program) = (unsafe { Image::at(GetModuleHandleW(std::ptr::null())) }) else {
+        return;
+    };
+    program.replace_imports(|name, present| {
+        (name == b"VirtualProtect" && PROTECT.compare_exchange(0, present, Ordering::AcqRel, Ordering::Acquire).is_ok())
+            .then_some(protect as *const () as usize)
+    });
+}
+
+/// In the place of `VirtualProtect` in cnf's import table.
+unsafe extern "system" fn protect(address: *const c_void, size: usize, protection: u32, old: *mut u32) -> i32 {
+    // SAFETY: the function that was there, with the caller's arguments.
+    let done = unsafe { std::mem::transmute::<usize, Protect>(PROTECT.load(Ordering::Acquire))(address, size, protection, old) };
+    if done != 0 && protection & EXECUTABLE != 0 && address as usize >= BASE && !WAITING.load(Ordering::Acquire) {
+        // SAFETY: plain calls. cnf may look at the error of its own call.
+        unsafe {
+            let error = GetLastError();
+            wait_at_entry();
+            SetLastError(error);
+        }
+    }
+    done
+}
+
+fn protection_of(address: usize) -> Option<u32> {
+    let mut region = Region::default();
+    // SAFETY: a region record of the size given.
+    let found = unsafe { VirtualQuery(address as *const c_void, &mut region, size_of::<Region>()) } != 0;
+    (found && region.state == MEM_COMMIT && region.protection & NOT_READABLE == 0).then_some(region.protection)
+}
+
+/// Puts the jump on the entry point, if the game is there and its code can run.
+fn wait_at_entry() {
+    if protection_of(BASE).is_none() {
+        return;
+    }
+    // SAFETY: readable, and the game stays mapped.
+    let Some(game) = (unsafe { Image::at(BASE) }) else {
+        return;
+    };
+    let entry = game.entry();
+    if game.size() < SIZE_AT_LEAST || protection_of(entry).is_none_or(|protection| protection & EXECUTABLE == 0) {
+        return;
+    }
+    if WAITING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let mut jump = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    jump[6..].copy_from_slice(&(at_entry as *const () as usize).to_le_bytes());
+    // SAFETY: the code at the entry point, which nothing runs yet.
+    unsafe {
+        *ENTRY.lock().unwrap_or_else(|e| e.into_inner()) = (entry, (entry as *const [u8; JUMP]).read_unaligned());
+        write_code(entry, jump);
+    }
+}
+
+unsafe fn write_code(at: usize, code: [u8; JUMP]) {
+    let (address, mut old) = (at as *mut c_void, 0);
+    // SAFETY: as promised by the caller, and made writable first.
+    unsafe {
+        if VirtualProtect(address, JUMP, PAGE_EXECUTE_READWRITE, &mut old) != 0 {
+            address.cast::<[u8; JUMP]>().write_unaligned(code);
+            VirtualProtect(address, JUMP, old, &mut old);
+            FlushInstructionCache(GetCurrentProcess(), address, JUMP);
+        }
+    }
+}
+
+/// Where the jump goes: keeps the entry point's arguments, and goes on at the entry point.
+#[unsafe(naked)]
+unsafe extern "system" fn at_entry() {
+    naked_asm!(
+        "push rcx",
+        "push rdx",
+        "push r8",
+        "push r9",
+        "sub rsp, 0x28",
+        "call {reached}",
+        "add rsp, 0x28",
+        "pop r9",
+        "pop r8",
+        "pop rdx",
+        "pop rcx",
+        "jmp rax",
+        reached = sym reached,
+    )
+}
+
+extern "system" fn reached() -> usize {
+    let (entry, code) = *ENTRY.lock().unwrap_or_else(|e| e.into_inner());
+    // A panic must not reach the game.
+    let _ = std::panic::catch_unwind(|| {
+        // SAFETY: the game lies there, and its entry point has not run yet.
+        unsafe {
+            write_code(entry, code);
+            if let Some(game) = Image::at(BASE) {
+                view::show(BASE, game);
+            }
+        }
+    });
+    entry
+}

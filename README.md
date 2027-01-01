@@ -18,9 +18,19 @@ bin\
     example.dll
 ```
 
-`bin\mods.log` lists each mod and whether it loaded. To disable a mod, rename it to `example.dll.disabled`.
+Mods made for larp and VODKA go in the same folder. `bin\mods.log` lists each mod and whether it loaded. To disable a mod, rename it to `example.dll.disabled`.
 
 To uninstall, delete `avrt.dll` from the `bin` folder. cnf then uses the original in `C:\Windows\System32` again, which is never changed.
+
+## Compatibility
+
+| Mod | In cnf `ee424ca0e9` |
+| --- | --- |
+| [ViceHook](https://github.com/0x000NULL/vicehook) 0.39.0 with ViceMenu | works |
+| gta6_wheel 0.3.0 | finds the game and installs its hooks, not tested with a wheel |
+| [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0 | starts |
+
+`.asi` files next to `ViceHook.dll` are left to ViceHook, which loads them itself.
 
 ## How it works
 
@@ -28,19 +38,31 @@ To uninstall, delete `avrt.dll` from the `bin` folder. cnf then uses the origina
 
 - [`src/system.rs`](src/system.rs) exports the 20 functions of the Windows `avrt.dll` and forwards each call to it.
 - [`src/lib.rs`](src/lib.rs) loads the mods in alphabetical order with `LoadLibraryW`, before `cnf.exe` runs, and writes `mods.log`.
+- [`src/game.rs`](src/game.rs) waits until cnf has mapped the game and its entry point is reached.
+- [`src/view.rs`](src/view.rs) then shows the game to the mods as a loaded DLL named `larp-image-<hash>.dll`, as it is in larp and VODKA. This is done in the import tables of the mods, cnf itself is not affected.
+- [`src/memory.rs`](src/memory.rs) speeds up `VirtualQuery` for mods. cnf keeps the game's memory in blocks of up to 1 GB, where a single call takes several milliseconds.
 
-Mods are only loaded into `cnf.exe`. No files are modified, there is no network access, and there are no dependencies besides the Rust standard library.
+Mods are only loaded into `cnf.exe`. No files of cnf or the game are modified. `bin\cnf-loader` holds a link to the game's executable under the name of the DLL, or a copy if the game is on another drive. There is no network access, and there are no dependencies besides the Rust standard library.
 
 ## Writing mods
 
+A mod finds the game as it does in larp, with any of these:
+
+- `EnumProcessModules`, `GetModuleHandle`, `GetModuleFileName`, `GetModuleBaseName`, `GetModuleInformation`, `Module32Next`
+- `VirtualQuery`, which reports the game's memory as `MEM_IMAGE`
+- `LdrRegisterDllNotification`
+
+The game appears when its entry point is reached, before any of its code runs. Going through the module list of the process by hand does not find it.
+
 Measured on cnf `ee424ca0e9`:
 
-- The title is mapped at `0x140000000` as private memory. It is not in the module list, and no DLL load notification is sent for it.
-- `DllMain` runs before the title is mapped, and under the loader lock.
-- The title's TLS index is 0.
-- cnf patches 3,816 places in the title's code.
+- The game is mapped at `0x140000000` as private memory.
+- `DllMain` runs before the game is mapped, and under the loader lock.
+- The game's TLS index is 0.
+- cnf patches 3,816 places in the game's code.
+- `cnf.exe` imports `XInputGetState` by ordinal (2), not by name.
 
-Mods that look for the title as a loaded module do not find it. [`examples/sample_mod.rs`](examples/sample_mod.rs) is a minimal mod.
+[`examples/sample_mod.rs`](examples/sample_mod.rs) is a small mod.
 
 ## Build
 
@@ -51,7 +73,7 @@ cargo build --release
 cargo test --release
 ```
 
-The output is `target\release\avrt.dll`. The tests load a sample mod into a stand-in `cnf.exe`.
+The output is `target\release\avrt.dll`. The tests load a sample mod into a stand-in `cnf.exe` with a stand-in game.
 
 ## Verify
 
