@@ -117,6 +117,18 @@ fn a_replaced_export_reaches_the_program() {
     assert_eq!(run(&dir, "cnf.exe"), format!("mod first: true\nsame answers: true\npads from a mod: true\n{GAME}"));
 }
 
+/// A mod that was made for cnf finds the game by itself and is not told of it. The others are.
+#[test]
+fn a_mod_that_knows_cnf_is_left_to_itself() {
+    let dir = folder("knows-cnf", "cnf.exe");
+    std::fs::copy(built().join("examples/sample_mod.dll"), dir.join("mods/knows_cnf.dll")).expect("a file");
+    assert_eq!(run(&dir, "cnf.exe"), format!("mod first: true\nsame answers: true\npads from a mod: false\n{GAME}"));
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).expect(name);
+    assert_eq!(read("knows_cnf.txt"), "found by itself\n");
+    assert_eq!(read("sample_mod.game.txt"), format!("{FOUND}pads from a mod: false\n"));
+    assert!(read("mods.log").contains("\nknows_cnf.dll: finds the game by itself\n"));
+}
+
 #[test]
 fn any_other_program_gets_only_the_functions() {
     let dir = folder("other", "other.exe");

@@ -17,6 +17,11 @@ unsafe extern "system" {
     fn XInputGetState(pad: u32, state: *mut [u8; 16]) -> u32;
 }
 
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn RtlAddGrowableFunctionTable(table: *mut *mut c_void, functions: *const [u32; 3], count: u32, most: u32, base: usize, end: usize) -> u32;
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> *mut c_void;
@@ -62,6 +67,8 @@ fn game() {
         put(ENTRY, &CODE);
         let mut old = 0;
         assert!(VirtualProtect((BASE + ENTRY) as *const c_void, 0x10000, 0x20, &mut old) != 0);
+        let (functions, mut table) = (Box::leak(Box::new([ENTRY as u32, ENTRY as u32 + 12, 0])), std::ptr::null_mut());
+        assert_eq!(RtlAddGrowableFunctionTable(&mut table, functions, 1, 1, BASE, BASE + SIZE), 0);
         let entry = std::mem::transmute::<usize, extern "system" fn(usize, usize, usize, usize) -> usize>(BASE + ENTRY);
         println!("the game returns: {}", entry(1, 20, 300, 4000));
         println!("its code is back: {}", *((BASE + ENTRY) as *const [u8; 12]) == CODE);

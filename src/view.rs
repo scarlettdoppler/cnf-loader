@@ -62,6 +62,7 @@ const LOADED: u32 = 1;
 const MEM_PRIVATE: u32 = 0x2_0000;
 const MEM_IMAGE: u32 = 0x100_0000;
 const FROM_ADDRESS: u32 = 4;
+const UNCHANGED_COUNT: u32 = 2;
 const NO_MORE_FILES: u32 = 18;
 const INSUFFICIENT_BUFFER: u32 = 122;
 
@@ -105,6 +106,8 @@ unsafe extern "system" {
 static PLACES: OnceLock<[String; 4]> = OnceLock::new();
 /// A mod that stands for a DLL of Windows, with the DLL's name.
 static REPLACED: OnceLock<(&str, usize)> = OnceLock::new();
+/// Mods that find the game under cnf by themselves. They do what cnf needs then, so they are not told of it.
+static KNOW_CNF: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// The folder of the loader.
 static HOME: OnceLock<PathBuf> = OnceLock::new();
 static GAME: OnceLock<Game> = OnceLock::new();
@@ -167,6 +170,25 @@ fn game_at(module: usize) -> Option<&'static Game> {
     GAME.get().filter(|game| game.base == module)
 }
 
+fn module_of(address: usize) -> usize {
+    let mut module = 0;
+    // SAFETY: an address that is only looked up.
+    unsafe { GetModuleHandleExW(FROM_ADDRESS | UNCHANGED_COUNT, address as *const u16, &mut module) };
+    module
+}
+
+/// The mod with this function finds the game by itself. Returns its path.
+pub fn knows_cnf(function: usize) -> Option<PathBuf> {
+    let module = module_of(function);
+    let mut path = [0u16; 1024];
+    // SAFETY: a loaded DLL, and a buffer of the size given.
+    let length = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) };
+    (module != 0).then(|| {
+        lock(&KNOW_CNF).push(module);
+        PathBuf::from(String::from_utf16_lossy(&path[..length as usize]))
+    })
+}
+
 /// Mods that ask for the DLL of this name get `module`.
 pub fn replaced(name: &'static str, module: usize) {
     let _ = REPLACED.set((name, module));
@@ -221,7 +243,11 @@ pub fn show(base: usize, image: Image) {
     let (path, name) = (text(&game.path.wide), text(&game.name.wide));
     let report = Report { flags: 0, path: &path, name: &name, base, size: game.size as u32 };
     let watchers = lock(&WATCHERS).clone();
+    let know_cnf = lock(&KNOW_CNF).clone();
     for (_, watcher, context) in watchers {
+        if know_cnf.contains(&module_of(watcher as usize)) {
+            continue;
+        }
         // SAFETY: a function a mod has registered for this, with its context and a report as Windows gives it.
         unsafe { watcher(LOADED, &report, context as *mut c_void) };
     }

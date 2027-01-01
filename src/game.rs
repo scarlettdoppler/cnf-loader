@@ -1,7 +1,7 @@
 //! The moment the game begins.
 //!
-//! cnf maps the game itself, at the address it was linked for. This module sees that in cnf's calls of `VirtualProtect` and puts a jump on the game's entry
-//! point. When that is reached cnf is done with the game and none of its code has run: the bytes are put back, the mods are told, and the game goes on.
+//! cnf maps the game itself, at the address it was linked for. This module sees that in cnf's calls of `RtlAddGrowableFunctionTable` and `VirtualProtect` and
+//! puts a jump on the game's entry point. When that is reached cnf is done with the game and none of its code has run: the bytes are put back, the mods are told, and the game goes on.
 
 use std::arch::naked_asm;
 use std::ffi::c_void;
@@ -35,12 +35,18 @@ unsafe extern "system" {
     fn VirtualQuery(address: *const c_void, out: *mut Region, size: usize) -> usize;
 }
 
+type AddTable = unsafe extern "system" fn(*mut *mut c_void, *const c_void, u32, u32, usize, usize) -> u32;
 type Protect = unsafe extern "system" fn(*const c_void, usize, u32, *mut u32) -> i32;
 
 /// What was in the place of [`protect`]: Windows' function, or that of a mod.
 static PROTECT: AtomicUsize = AtomicUsize::new(0);
+/// The same for [`add_table`]. 0 if cnf does not import it.
+static ADD_TABLE: AtomicUsize = AtomicUsize::new(0);
+static TABLE_ADDED: AtomicBool = AtomicBool::new(false);
 static WAITING: AtomicBool = AtomicBool::new(false);
 static ENTRY: Mutex<(usize, [u8; JUMP])> = Mutex::new((0, [0; JUMP]));
+
+const TABLE: &[u8] = b"RtlAddGrowableFunctionTable";
 
 /// Begins to watch the program. Called after the mods are loaded: one that puts a jump on the entry point too has to do so first.
 pub fn watch() {
@@ -48,10 +54,27 @@ pub fn watch() {
     let Some(program) = (unsafe { Image::at(GetModuleHandleW(std::ptr::null())) }) else {
         return;
     };
-    program.replace_imports(|name, present| {
-        (name == b"VirtualProtect" && PROTECT.compare_exchange(0, present, Ordering::AcqRel, Ordering::Acquire).is_ok())
-            .then_some(protect as *const () as usize)
+    let once = |kept: &AtomicUsize, present, own| kept.compare_exchange(0, present, Ordering::AcqRel, Ordering::Acquire).ok().map(|_| own);
+    program.replace_imports(|name, present| match name {
+        b"VirtualProtect" => once(&PROTECT, present, protect as *const () as usize),
+        TABLE => once(&ADD_TABLE, present, add_table as *const () as usize),
+        _ => None,
     });
+}
+
+/// The function cnf gives the game's unwind table to. A mod that knows cnf puts its own in this place to find the game.
+pub fn table_function() -> usize {
+    let mut found = 0;
+    // SAFETY: as in `watch`.
+    if let Some(program) = unsafe { Image::at(GetModuleHandleW(std::ptr::null())) } {
+        program.replace_imports(|name, present| {
+            if name == TABLE {
+                found = present;
+            }
+            None
+        });
+    }
+    found
 }
 
 /// Where a loaded DLL says a function of it is. 0 if it does not have it.
@@ -104,11 +127,22 @@ pub fn take_imports(dll: &'static str, path: &Path) {
     view::replaced(dll, module);
 }
 
+/// In the place of `RtlAddGrowableFunctionTable` in cnf's import table. A mod there before has put its jump on the entry point when this one's follows.
+unsafe extern "system" fn add_table(table: *mut *mut c_void, functions: *const c_void, count: u32, most: u32, base: usize, end: usize) -> u32 {
+    // SAFETY: the function that was there, with the caller's arguments.
+    let status = unsafe { std::mem::transmute::<usize, AddTable>(ADD_TABLE.load(Ordering::Acquire))(table, functions, count, most, base, end) };
+    if base == BASE {
+        TABLE_ADDED.store(true, Ordering::Release);
+        wait_at_entry();
+    }
+    status
+}
+
 /// In the place of `VirtualProtect` in cnf's import table.
 unsafe extern "system" fn protect(address: *const c_void, size: usize, protection: u32, old: *mut u32) -> i32 {
     // SAFETY: the function that was there, with the caller's arguments.
     let done = unsafe { std::mem::transmute::<usize, Protect>(PROTECT.load(Ordering::Acquire))(address, size, protection, old) };
-    if done != 0 && protection & EXECUTABLE != 0 && address as usize >= BASE && !WAITING.load(Ordering::Acquire) {
+    if done != 0 && protection & EXECUTABLE != 0 && address as usize >= BASE && !WAITING.load(Ordering::Acquire) && has_table() {
         // SAFETY: plain calls. cnf may look at the error of its own call.
         unsafe {
             let error = GetLastError();
@@ -117,6 +151,11 @@ unsafe extern "system" fn protect(address: *const c_void, size: usize, protectio
         }
     }
     done
+}
+
+/// Whether cnf has called [`add_table`] for the game, or never does.
+fn has_table() -> bool {
+    TABLE_ADDED.load(Ordering::Acquire) || ADD_TABLE.load(Ordering::Acquire) == 0
 }
 
 fn protection_of(address: usize) -> Option<u32> {

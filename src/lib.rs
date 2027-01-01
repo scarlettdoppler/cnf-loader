@@ -104,8 +104,15 @@ fn load_mods(dir: &Path) {
 }
 
 fn load_and_log(dir: &Path, path: &Path) -> bool {
+    let table = game::table_function();
     let result = load(path);
     log(dir, &format!("{}: {}", name_of(path), result.as_ref().map_or_else(|error| format!("not loaded: {error}"), |()| "loaded".to_owned())));
+    let now = game::table_function();
+    if now != table
+        && let Some(path) = view::knows_cnf(now)
+    {
+        log(dir, &format!("{}: finds the game by itself", name_of(&path)));
+    }
     result.is_ok()
 }
 

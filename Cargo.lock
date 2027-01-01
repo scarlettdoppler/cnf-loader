@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "cnf-loader"
-version = "0.3.1"
+version = "0.3.2"
 
 [[package]]
 name = "cnf-mods"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "windows",
  "windows-numerics",

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.2
+
+Mods with cnf support of their own work with the loader, for example the cnf version of [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls). In 0.3.1 the loader told them of the game before they had found it themselves, and they left out a part of what cnf needs: cnf closed when a controller was connected.
+
+Includes the changes of 0.3.1, which was a pre-release: mods that replace textures or models, such as [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos) and [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami), work.
+
+### Update
+
+1. Close cnf and start the new `cnf-mods.exe`. If it does not find cnf, press Change and choose `cnf.exe`.
+2. Press Update.
+
+`avrt.dll` is only needed for installing by hand.
+
 ## 0.3.1
 
 Fixes mods that replace textures or models, for example [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos) and [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami). In 0.3.0 they loaded, but their textures and models did not reach the game.

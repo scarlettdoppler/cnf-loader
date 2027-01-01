@@ -1,11 +1,16 @@
 //! A small mod. Its `DllMain` leaves `sample_mod.txt` beside the program it was loaded into, and it asks Windows to report loaded DLLs. When the game is
 //! reported it looks for it in each way mods do and writes what it finds to `sample_mod.game.txt`.
 //!
+//! Under the name `knows_cnf.dll` it finds the game by itself, as mods made for cnf do, and leaves `knows_cnf.txt`.
+//!
 //! Under the name `export_mod.dll` it puts its own function in the place of the one Windows' `xinput1_4.dll` exports for the state of pads, as mods do with
 //! DirectStorage's. Under the name `xinput1_4.dll` it is what VISE has in that place: it gives the program the state of pads, and a thread of it loads `vise_core.dll`.
 
-use std::ffi::c_void;
+use std::ffi::{CStr, c_void};
 use std::fmt::Write as _;
+use std::io::Write as _;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// `UNICODE_STRING`.
 #[repr(C)]
@@ -101,6 +106,94 @@ unsafe fn replace_export(dll: usize) {
     }
 }
 
+type AddTable = unsafe extern "system" fn(*mut *mut c_void, *const c_void, u32, u32, usize, usize) -> u32;
+type Entry = extern "system" fn(usize, usize, usize, usize) -> usize;
+
+/// The program's function for unwind tables, which [`add_table`] stands for, and the game's entry point with the code there.
+static ADD_TABLE: AtomicUsize = AtomicUsize::new(0);
+static ENTRY: Mutex<(usize, [u8; 14])> = Mutex::new((0, [0; 14]));
+
+unsafe fn write<T>(at: usize, value: T) -> T {
+    let mut old = 0;
+    // SAFETY: memory of the program or the game, made writable first.
+    unsafe {
+        assert!(VirtualProtect(at, size_of::<T>(), 0x40, &mut old) != 0);
+        let before = (at as *const T).read_unaligned();
+        (at as *mut T).write_unaligned(value);
+        VirtualProtect(at, size_of::<T>(), old, &mut old);
+        before
+    }
+}
+
+/// Takes the program's import of `RtlAddGrowableFunctionTable`.
+unsafe fn take_table() {
+    // SAFETY: the program's import table: libraries up to one without a name, each with names and functions that end with a zero.
+    unsafe {
+        let program = GetModuleHandleW(std::ptr::null());
+        let field = |at: usize| ((program + at) as *const u32).read_unaligned() as usize;
+        let mut library = field(field(0x3C) + 144);
+        while field(library + 12) != 0 {
+            let (names, slots) = (field(library), field(library + 16));
+            let mut at = 0;
+            while field(names + at) != 0 {
+                let by_name = field(names + at + 4) == 0;
+                if by_name && CStr::from_ptr((program + field(names + at) + 2) as *const _) == c"RtlAddGrowableFunctionTable" {
+                    ADD_TABLE.store(write(program + slots + at, add_table as *const () as usize), Ordering::Release);
+                }
+                at += 8;
+            }
+            library += 20;
+        }
+    }
+}
+
+/// Puts a jump on the entry point, if the game's own code is there.
+unsafe extern "system" fn add_table(table: *mut *mut c_void, functions: *const c_void, count: u32, most: u32, base: usize, end: usize) -> u32 {
+    // SAFETY: the function that was there with its arguments, and the game at `base`.
+    unsafe {
+        let entry = base + ((base + 0x80 + 40) as *const u32).read_unaligned() as usize;
+        if (entry as *const [u8; 2]).read() == [0x48, 0x8D] {
+            let mut jump = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            jump[6..].copy_from_slice(&(entered as *const () as usize).to_le_bytes());
+            *ENTRY.lock().expect("one thread") = (entry, write(entry, jump));
+        }
+        std::mem::transmute::<usize, AddTable>(ADD_TABLE.load(Ordering::Acquire))(table, functions, count, most, base, end)
+    }
+}
+
+extern "system" fn entered(a: usize, b: usize, c: usize, d: usize) -> usize {
+    let (entry, code) = *ENTRY.lock().expect("one thread");
+    note("knows_cnf.txt", "found by itself\n");
+    // SAFETY: the code that was there, a function of this type.
+    unsafe {
+        write(entry, code);
+        std::mem::transmute::<usize, Entry>(entry)(a, b, c, d)
+    }
+}
+
+/// Adds a line to a file beside the program.
+fn note(name: &str, line: &str) {
+    let program = std::env::current_exe().expect("the program's path");
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(program.with_file_name(name));
+    let _ = file.and_then(|mut file| file.write_all(line.as_bytes()));
+}
+
+unsafe extern "system" fn told(_reason: u32, report: *const Report, _context: *mut c_void) {
+    // SAFETY: as in `on_load`.
+    if unsafe { (*report).base } == 0x1_4000_0000 {
+        note("knows_cnf.txt", "told\n");
+    }
+}
+
+unsafe fn report_to(watcher: Watcher) {
+    // SAFETY: the function has this type, and this DLL stays loaded.
+    unsafe {
+        let register = GetProcAddress(GetModuleHandleW(wide("ntdll.dll").as_ptr()), c"LdrRegisterDllNotification".as_ptr().cast());
+        let mut cookie = 0;
+        std::mem::transmute::<usize, Register>(register)(0, watcher, std::ptr::null_mut(), &mut cookie);
+    }
+}
+
 extern "system" fn start_core(own: usize) -> u32 {
     let core = path_of(own).with_file_name("vise_core.dll");
     // SAFETY: a path that ends with a zero.
@@ -118,16 +211,18 @@ pub extern "system" fn DllMain(module: *mut c_void, reason: u32, _reserved: *mut
     } else if reason == DLL_PROCESS_ATTACH && path_of(module as usize).ends_with("export_mod.dll") {
         // SAFETY: the program imports it, so it is loaded.
         unsafe { replace_export(GetModuleHandleW(wide("xinput1_4.dll").as_ptr())) };
+    } else if reason == DLL_PROCESS_ATTACH && path_of(module as usize).ends_with("knows_cnf.dll") {
+        // SAFETY: this DLL stays loaded.
+        unsafe {
+            report_to(told);
+            take_table();
+        }
     } else if reason == DLL_PROCESS_ATTACH
         && let Ok(program) = std::env::current_exe()
     {
         let _ = std::fs::write(program.with_file_name("sample_mod.txt"), "loaded\n");
-        // SAFETY: the function has this type, and this DLL stays loaded.
-        unsafe {
-            let register = GetProcAddress(GetModuleHandleW(wide("ntdll.dll").as_ptr()), c"LdrRegisterDllNotification".as_ptr().cast());
-            let mut cookie = 0;
-            std::mem::transmute::<usize, Register>(register)(0, on_load, std::ptr::null_mut(), &mut cookie);
-        }
+        // SAFETY: this DLL stays loaded.
+        unsafe { report_to(on_load) };
     }
     1
 }
