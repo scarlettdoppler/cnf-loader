@@ -5,7 +5,7 @@
 ### Works now
 
 - **[truekeys](https://github.com/FiveNine/truekeys) 0.7.1**. Its release has an `avrt.dll` for cnf, which has the same name as the loader. Drop it on the mod manager, it works as a mod as well. [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0 works with this version too.
-- Reported by players: [ExtendedShops](https://github.com/iMex6K/ExtendedShops) 1.3.5, [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange) 1.4.4 and [Superhuman](https://github.com/pbweb-studio/superhuman-mod) 1.0.0, all with VISE. Drop the `.zip` on the mod manager, for Leonida Exchange the `-manual.zip`.
+- Reported by players: [ExtendedShops](https://github.com/iMex6K/ExtendedShops) 1.3.5, [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange) 1.4.4 and [Superhuman](https://github.com/pbweb-studio/superhuman-mod) 1.0.0, all with VISE. Drop the `.zip` on the mod manager, for Leonida Exchange the `-manual.zip`. Also [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls) 1.7.0-rc.3.
 
 The [readme](https://github.com/scarlettdoppler/cnf-loader#supported-mods) has the full list.
 

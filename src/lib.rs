@@ -32,6 +32,9 @@ const VISE: &str = "vise_core.dll";
 const XINPUT: &str = "xinput1_4.dll";
 /// Mods that load the `.asi` files beside them themselves.
 const PLUGIN_LOADERS: [&str; 1] = ["vicehook.dll"];
+/// `.asi` files that are loaded at once all the same. VI Interiors raises the game's limit for models, which the game has already read when ViceHook
+/// loads its plugins.
+const EARLY: [&str; 1] = ["addon-packs.asi"];
 
 const DLL_PROCESS_ATTACH: u32 = 1;
 
@@ -192,7 +195,8 @@ fn is_plugin_loader(path: &Path) -> bool {
 /// The mods to load first, and the `.asi` files a mod among them loads itself once it is there.
 fn without_plugins(mods: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let has_loader = mods.iter().any(|path| is_plugin_loader(path));
-    mods.into_iter().partition(|path| !(has_loader && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("asi"))))
+    let is_early = |path: &Path| EARLY.iter().any(|name| name_of(path).eq_ignore_ascii_case(name));
+    mods.into_iter().partition(|path| !(has_loader && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("asi"))) || is_early(path))
 }
 
 /// The `.dll` and `.asi` files among `files`, sorted by name without regard to case.
@@ -231,6 +235,8 @@ mod tests {
         let paths = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
         let (now, plugins) = without_plugins(paths(&["a.asi", "b.dll", "ViceHook.dll"]));
         assert_eq!((now, plugins), (paths(&["b.dll", "ViceHook.dll"]), paths(&["a.asi"])));
+        let (now, plugins) = without_plugins(paths(&["a.asi", "Addon-Packs.asi", "ViceHook.dll"]));
+        assert_eq!((now, plugins), (paths(&["Addon-Packs.asi", "ViceHook.dll"]), paths(&["a.asi"])));
         let (now, plugins) = without_plugins(paths(&["a.asi", "b.dll"]));
         assert_eq!((now, plugins), (paths(&["a.asi", "b.dll"]), paths(&[])));
     }
