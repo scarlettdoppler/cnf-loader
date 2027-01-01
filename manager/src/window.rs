@@ -1,158 +1,212 @@
-//! The window.
+//! The window: a list like a game's menu, drawn by [`crate::look`], worked with the mouse or the keys it names at the bottom.
 
-use std::cell::{Cell, RefCell};
-use std::ffi::{OsStr, c_void};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::ffi::{OsString, c_void};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::ptr::{null, null_mut};
+use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{COLOR_BTNFACE, CreateFontIndirectW, DeleteObject, HFONT, InvalidateRect};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::SystemServices::{SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_PATHELLIPSIS};
-use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW};
-use windows_sys::Win32::UI::Controls::*;
-use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow, SystemParametersInfoForDpi};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_DELETE, VK_F5};
-use windows_sys::Win32::UI::Shell::*;
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, ValidateRect};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::Dialogs::{
+    GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW,
+};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::{
+    DragAcceptFiles, DragFinish, DragQueryFileW, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, HDROP, SHFILEOPSTRUCTW,
+    SHFileOperationW, ShellExecuteW,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
-use crate::mods::{Folder, Loader, Mod};
+use crate::look::*;
+use crate::mods::{Folder, Loader, Mod, Place, State};
 
-const TITLE: &str = "cnf mods";
+const EDGE: f32 = 28.0;
+const HEAD: f32 = 92.0;
+const LOADER: f32 = 50.0;
+const ROW: f32 = 46.0;
+const FOOT: f32 = 62.0;
+/// The timers: what moves, and the note at the bottom that goes again.
+const MOVE: usize = 1;
+const FORGET: usize = 2;
 
-const PLACE: usize = 0;
-const CHANGE: usize = 1;
-const LOADER: usize = 2;
-const INSTALL: usize = 3;
-const LIST: usize = 4;
-const ADD: usize = 5;
-const REMOVE: usize = 6;
-const SETTINGS: usize = 7;
-const LOG: usize = 8;
-const OPEN: usize = 9;
-const START: usize = 10;
-const HINT: usize = 11;
-/// Class, text and style of each control, in the order of the numbers above, which are also their ids less 100.
-const CONTROLS: [(&str, &str, u32); 12] = [
-    ("STATIC", "", SS_PATHELLIPSIS | SS_CENTERIMAGE),
-    ("BUTTON", "Change...", WS_TABSTOP),
-    ("STATIC", "", SS_ENDELLIPSIS | SS_CENTERIMAGE),
-    ("BUTTON", "Install", WS_TABSTOP),
-    ("SysListView32", "", WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER),
-    ("BUTTON", "Add...", WS_TABSTOP),
-    ("BUTTON", "Remove", WS_TABSTOP),
-    ("BUTTON", "Settings", WS_TABSTOP),
-    ("BUTTON", "Log", WS_TABSTOP),
-    ("BUTTON", "Open folder", WS_TABSTOP),
-    ("BUTTON", "Start cnf", WS_TABSTOP),
-    ("STATIC", "Drop mods or .zip files here. Changes apply the next time cnf starts.", SS_ENDELLIPSIS | SS_CENTERIMAGE),
-];
-const FIRST_ID: usize = 100;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Change,
+    Install,
+    Start,
+    Add,
+    Select(usize),
+    Switch(usize),
+    Settings,
+    Log,
+    Files,
+    Remove,
+}
 
-/// The bits of a list item's state that say whether its box is ticked.
-const BOX: u32 = LVIS_STATEIMAGEMASK;
-const TICKED: u32 = 0x2000;
-const EMPTY: u32 = 0x1000;
+struct Note {
+    text: String,
+    rgb: u32,
+    until: Instant,
+}
 
-#[derive(Default)]
 struct App {
-    controls: RefCell<Vec<HWND>>,
-    font: Cell<HFONT>,
-    folder: RefCell<Option<Folder>>,
-    mods: RefCell<Vec<Mod>>,
-    /// The list is being filled: what it reports is not the user's doing.
-    filling: Cell<bool>,
+    look: Option<Look>,
+    folder: Option<Folder>,
+    loader: Option<Loader>,
+    mods: Vec<Mod>,
+    /// The row with the bar: a mod, or the one after the last, which adds mods.
+    chosen: usize,
+    hover: Option<Action>,
+    /// What can be pressed where, as it was drawn last.
+    spots: Vec<(Rect, Action)>,
+    scroll: f32,
+    /// How far each switch is on, by the mod's name; it moves to where it belongs.
+    switches: BTreeMap<String, f32>,
+    note: Option<Note>,
 }
 
 thread_local! {
-    static APP: App = App::default();
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
-fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
-    text.as_ref().encode_wide().chain([0]).collect()
+/// Not to be held while a dialog is open: the window draws itself meanwhile.
+fn with<T: Default>(f: impl FnOnce(&mut App) -> T) -> T {
+    APP.with_borrow_mut(|app| app.as_mut().map(f).unwrap_or_default())
 }
 
-pub fn run(start: Option<PathBuf>) {
-    let beside = std::env::current_exe().ok();
-    let folder = [start, beside, remembered()].into_iter().flatten().find_map(|path| Folder::of(&path));
-    APP.with(|app| *app.folder.borrow_mut() = folder);
-    let class = wide("cnf-mods");
-    // SAFETY: plain use of the window functions; every text ends with a zero and lives as long as the call.
+pub fn run(start: Option<PathBuf>) -> windows::core::Result<()> {
+    let folder = [start, std::env::current_exe().ok(), remembered()].into_iter().flatten().find_map(|path| Folder::of(&path));
+    let look = Some(Look::new()?);
+    let app =
+        App { look, folder, loader: None, mods: Vec::new(), chosen: 0, hover: None, spots: Vec::new(), scroll: 0.0, switches: BTreeMap::new(), note: None };
+    APP.set(Some(app));
+    // SAFETY: plain use of the window functions; texts end with a zero.
     unsafe {
-        let instance = GetModuleHandleW(null());
-        InitCommonControlsEx(&INITCOMMONCONTROLSEX { dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32, dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES });
-        RegisterClassExW(&WNDCLASSEXW {
+        let instance = GetModuleHandleW(None)?;
+        let icon = LoadIconW(Some(instance.into()), PCWSTR(std::ptr::without_provenance(1))).or_else(|_| LoadIconW(None, IDI_APPLICATION))?;
+        let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(on_message),
-            hInstance: instance,
-            hIcon: LoadIconW(null_mut(), IDI_APPLICATION),
-            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hbrBackground: (COLOR_BTNFACE + 1) as usize as *mut c_void,
-            lpszClassName: class.as_ptr(),
+            hInstance: instance.into(),
+            hIcon: icon,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpszClassName: w!("cnf-mods"),
             ..Default::default()
-        });
+        };
+        RegisterClassExW(&class);
         let size = |units: i32| units * GetDpiForSystem() as i32 / 96;
-        let (title, style) = (wide(TITLE), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN);
+        let style = WS_OVERLAPPEDWINDOW;
         let window = CreateWindowExW(
-            WS_EX_CONTROLPARENT,
-            class.as_ptr(),
-            title.as_ptr(),
+            WINDOW_EX_STYLE(0),
+            class.lpszClassName,
+            w!("cnf mods"),
             style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            size(680),
-            size(460),
-            null_mut(),
-            null_mut(),
-            instance,
-            null(),
-        );
-        if window.is_null() {
-            return;
-        }
-        ShowWindow(window, SW_SHOWDEFAULT);
+            size(800),
+            size(600),
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )?;
+        let (dark, caption) = (1i32, COLORREF(BAND.swap_bytes() >> 8));
+        let _ = DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), 4);
+        let _ = DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, (&raw const caption).cast(), 4);
+        DragAcceptFiles(window, true);
+        read(window);
+        let _ = ShowWindow(window, SW_SHOWDEFAULT);
         let mut message = MSG::default();
-        while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
-            if IsDialogMessageW(window, &message) == 0 {
-                TranslateMessage(&message);
-                DispatchMessageW(&message);
-            }
+        while GetMessageW(&mut message, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
         }
     }
+    // While the libraries it draws with are still there.
+    drop(APP.take());
+    Ok(())
 }
 
 unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let place = || ((l.0 & 0xFFFF) as i16, (l.0 >> 16 & 0xFFFF) as i16);
     // SAFETY: the window's own messages, with the arguments Windows gives them.
     unsafe {
         match message {
-            WM_CREATE => create(window),
-            WM_SIZE => arrange(window),
+            WM_PAINT => {
+                let _ = ValidateRect(Some(window), None);
+                with(|app| app.paint(window));
+            }
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_SIZE => redraw(window),
             WM_DPICHANGED => {
-                let place = &*(l as *const RECT);
-                SetWindowPos(window, null_mut(), place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOZORDER | SWP_NOACTIVATE);
-                set_font(window);
-                arrange(window);
+                let place = &*(l.0 as *const RECT);
+                let _ = SetWindowPos(window, None, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_NOZORDER | SWP_NOACTIVATE);
             }
             WM_GETMINMAXINFO => {
-                let limits = &mut *(l as *mut MINMAXINFO);
-                limits.ptMinTrackSize.x = scaled(window, 600);
-                limits.ptMinTrackSize.y = scaled(window, 300);
+                let limits = &mut *(l.0 as *mut MINMAXINFO);
+                let size = |units: i32| units * GetDpiForWindow(window).max(96) as i32 / 96;
+                (limits.ptMinTrackSize.x, limits.ptMinTrackSize.y) = (size(660), size(400));
             }
             // The game may have run meanwhile, or files may have changed.
-            WM_ACTIVATE if w & 0xFFFF != 0 => {
-                show(window);
+            WM_ACTIVATE if w.0 & 0xFFFF != 0 => {
+                read(window);
                 return DefWindowProcW(window, message, w, l);
             }
-            WM_COMMAND if (w >> 16) as u32 == BN_CLICKED => command(window, (w & 0xFFFF).wrapping_sub(FIRST_ID)),
-            WM_NOTIFY => on_list(window, l),
+            WM_MOUSEMOVE => {
+                let hover = spot(window, place());
+                if with(|app| std::mem::replace(&mut app.hover, hover) != hover) {
+                    let mut leave = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: window, dwHoverTime: 0 };
+                    let _ = TrackMouseEvent(&mut leave);
+                    redraw(window);
+                }
+            }
+            WM_MOUSELEAVE => {
+                with(|app| app.hover = None);
+                redraw(window);
+            }
+            WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize => {
+                let hand = with(|app| app.hover.is_some_and(|action| !matches!(action, Action::Select(_))));
+                SetCursor(LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }).ok());
+                return LRESULT(1);
+            }
+            WM_LBUTTONDOWN => {
+                if let Some(action) = spot(window, place()) {
+                    act(window, action);
+                }
+            }
+            WM_MOUSEWHEEL => {
+                with(|app| app.scroll -= f32::from((w.0 >> 16 & 0xFFFF) as i16) / 120.0 * ROW * 1.5);
+                redraw(window);
+            }
+            WM_KEYDOWN => key(window, VIRTUAL_KEY(w.0 as u16)),
+            WM_TIMER if w.0 == MOVE => {
+                if !with(App::move_on) {
+                    let _ = KillTimer(Some(window), MOVE);
+                }
+                redraw(window);
+            }
+            WM_TIMER => {
+                with(|app| {
+                    if app.note.as_ref().is_some_and(|note| note.until <= Instant::now()) {
+                        app.note = None;
+                    }
+                });
+                redraw(window);
+            }
             WM_DROPFILES => {
-                let drop = w as HDROP;
+                let drop = HDROP(w.0 as *mut c_void);
                 let mut paths = Vec::new();
-                for i in 0..DragQueryFileW(drop, u32::MAX, null_mut(), 0) {
-                    let mut text = vec![0; DragQueryFileW(drop, i, null_mut(), 0) as usize + 1];
-                    let length = DragQueryFileW(drop, i, text.as_mut_ptr(), text.len() as u32);
-                    paths.push(PathBuf::from(std::ffi::OsString::from_wide(&text[..length as usize])));
+                for i in 0..DragQueryFileW(drop, u32::MAX, None) {
+                    let mut text = vec![0; DragQueryFileW(drop, i, None) as usize + 1];
+                    let length = DragQueryFileW(drop, i, Some(&mut text));
+                    paths.push(PathBuf::from(OsString::from_wide(&text[..length as usize])));
                 }
                 DragFinish(drop);
                 add(window, &paths);
@@ -161,332 +215,434 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
             _ => return DefWindowProcW(window, message, w, l),
         }
     }
-    0
+    LRESULT(0)
 }
 
-fn control(index: usize) -> HWND {
-    APP.with(|app| app.controls.borrow().get(index).copied().unwrap_or(null_mut()))
-}
-
-fn folder() -> Option<Folder> {
-    APP.with(|app| app.folder.borrow().clone())
-}
-
-fn set_text(index: usize, text: &str) {
-    // SAFETY: a text that ends with a zero.
-    unsafe { SetWindowTextW(control(index), wide(text).as_ptr()) };
-}
-
-fn enable(index: usize, on: bool) {
-    // SAFETY: a control of this window.
-    unsafe { EnableWindow(control(index), i32::from(on)) };
-}
-
-fn scaled(window: HWND, units: i32) -> i32 {
+fn redraw(window: HWND) {
     // SAFETY: plain call.
-    units * unsafe { GetDpiForWindow(window) }.max(96) as i32 / 96
+    let _ = unsafe { InvalidateRect(Some(window), None, false) };
 }
 
-unsafe fn create(window: HWND) {
-    // SAFETY: the window is there; texts end with a zero.
-    unsafe {
-        let instance = GetModuleHandleW(null());
-        let controls = CONTROLS.iter().enumerate().map(|(i, (class, text, style))| {
-            let (class, text) = (wide(class), wide(text));
-            let id = (FIRST_ID + i) as *mut c_void;
-            CreateWindowExW(0, class.as_ptr(), text.as_ptr(), WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0, window, id, instance, null())
-        });
-        let controls = controls.collect();
-        APP.with(|app| *app.controls.borrow_mut() = controls);
-        let list = control(LIST);
-        let style = LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
-        SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, style as usize, style as isize);
-        SetWindowTheme(list, wide("Explorer").as_ptr(), null());
-        for (i, name) in ["Mod", "Status"].into_iter().enumerate() {
-            let mut text = wide(name);
-            let column = LVCOLUMNW { mask: LVCF_TEXT | LVCF_WIDTH, cx: 100, pszText: text.as_mut_ptr(), ..Default::default() };
-            SendMessageW(list, LVM_INSERTCOLUMNW, i, &raw const column as isize);
-        }
-        set_font(window);
-        DragAcceptFiles(window, 1);
-        show(window);
-        SetFocus(list);
-    }
+fn spot(window: HWND, place: (i16, i16)) -> Option<Action> {
+    // SAFETY: plain call.
+    let scale = unsafe { GetDpiForWindow(window) }.max(96) as f32 / 96.0;
+    let (x, y) = (f32::from(place.0) / scale, f32::from(place.1) / scale);
+    // What was drawn last lies on top.
+    with(|app| app.spots.iter().rev().find(|(area, _)| inside(area, x, y)).map(|&(_, action)| action))
 }
 
-unsafe fn set_font(window: HWND) {
-    // SAFETY: a record of the size given; the font in use before is deleted after all controls have the new one.
-    unsafe {
-        let mut metrics = NONCLIENTMETRICSW { cbSize: size_of::<NONCLIENTMETRICSW>() as u32, ..Default::default() };
-        SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, metrics.cbSize, (&raw mut metrics).cast(), 0, GetDpiForWindow(window));
-        let font = CreateFontIndirectW(&metrics.lfMessageFont);
-        for i in 0..CONTROLS.len() {
-            SendMessageW(control(i), WM_SETFONT, font as usize, 1);
-        }
-        let old = APP.with(|app| app.font.replace(font));
-        if !old.is_null() {
-            DeleteObject(old);
-        }
-    }
-}
-
-/// Puts the controls into their places for the window's size.
-unsafe fn arrange(window: HWND) {
-    let s = |units: i32| scaled(window, units);
-    let mut area = RECT::default();
-    // SAFETY: the window and its controls.
-    unsafe {
-        GetClientRect(window, &mut area);
-        let (width, height, edge, gap, row) = (area.right, area.bottom, s(12), s(8), s(28));
-        let button = s(96);
-        let right = width - edge - button;
-        let put = |index: usize, x: i32, y: i32, w: i32, h: i32| MoveWindow(control(index), x, y, w, h, 1);
-        put(PLACE, edge, edge, right - edge - gap, row);
-        put(CHANGE, right, edge, button, row);
-        let second = edge + row + gap;
-        put(LOADER, edge, second, right - edge - gap, row);
-        put(INSTALL, right, second, button, row);
-        let (hint, buttons) = (height - gap - s(20), height - gap - s(20) - gap - row);
-        let top = second + row + gap;
-        put(LIST, edge, top, width - 2 * edge, buttons - gap - top);
-        for (i, index) in [ADD, REMOVE, SETTINGS, LOG, OPEN].into_iter().enumerate() {
-            put(index, edge + i as i32 * (s(88) + s(6)), buttons, s(88), row);
-        }
-        put(START, right, buttons, button, row);
-        put(HINT, edge, hint, width - 2 * edge, s(20));
-        let inside = width - 2 * edge - s(24);
-        SendMessageW(control(LIST), LVM_SETCOLUMNWIDTH, 0, (inside * 45 / 100) as isize);
-        SendMessageW(control(LIST), LVM_SETCOLUMNWIDTH, 1, (inside - inside * 45 / 100) as isize);
-        InvalidateRect(window, null(), 1);
-    }
-}
-
-/// Reads the folder again and shows what is there.
-fn show(_window: HWND) {
-    let folder = folder();
-    let chosen = selected().map(|one| one.name);
-    match &folder {
-        Some(folder) => set_text(PLACE, &format!("cnf: {}", folder.path().display())),
-        None => set_text(PLACE, "cnf was not found. Choose its cnf.exe."),
-    }
-    let (text, button) = match folder.as_ref().map(Folder::loader) {
-        None => (String::new(), None),
-        Some(Loader::Ready(version)) => (format!("Loader {version} is installed."), None),
-        Some(Loader::Old(version)) => (format!("Loader {version} is installed. A newer one is available."), Some("Update")),
-        Some(Loader::Missing) => ("The loader is not installed. Mods do nothing without it.".to_owned(), Some("Install")),
-        Some(Loader::Other) => ("Another avrt.dll takes the place of the loader.".to_owned(), Some("Replace")),
-    };
-    set_text(LOADER, &text);
-    set_text(INSTALL, button.unwrap_or("Install"));
-    enable(INSTALL, button.is_some());
-    for index in [ADD, OPEN, START] {
-        enable(index, folder.is_some());
-    }
-    let mods = folder.as_ref().map(Folder::mods).unwrap_or_default();
-    APP.with(|app| {
-        app.filling.set(true);
-        let list = control(LIST);
-        // SAFETY: the list, with items whose texts live as long as the calls.
-        unsafe {
-            SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
-            for (i, one) in mods.iter().enumerate() {
-                let (mut name, mut state) = (wide(&one.name), wide(&one.state));
-                let item = LVITEMW { mask: LVIF_TEXT, iItem: i as i32, pszText: name.as_mut_ptr(), ..Default::default() };
-                SendMessageW(list, LVM_INSERTITEMW, 0, &raw const item as isize);
-                let second = LVITEMW { iSubItem: 1, pszText: state.as_mut_ptr(), ..Default::default() };
-                SendMessageW(list, LVM_SETITEMTEXTW, i, &raw const second as isize);
-                let chosen = if chosen.as_ref() == Some(&one.name) { LVIS_SELECTED | LVIS_FOCUSED } else { 0 };
-                let marks = LVITEMW { stateMask: BOX | chosen, state: if one.on { TICKED } else { EMPTY } | chosen, ..Default::default() };
-                SendMessageW(list, LVM_SETITEMSTATE, i, &raw const marks as isize);
-            }
-        }
-        *app.mods.borrow_mut() = mods;
-        app.filling.set(false);
+/// Reads the folder again.
+fn read(window: HWND) {
+    with(|app| {
+        app.loader = app.folder.as_ref().map(Folder::loader);
+        app.mods = app.folder.as_ref().map(Folder::mods).unwrap_or_default();
+        app.chosen = app.chosen.min(app.mods.len());
+        let places: Vec<(String, f32)> = app.mods.iter().map(|one| (one.name.clone(), f32::from(u8::from(one.on)))).collect();
+        let old = std::mem::take(&mut app.switches);
+        app.switches = places
+            .into_iter()
+            .map(|(name, at)| {
+                let at = old.get(&name).copied().unwrap_or(at);
+                (name, at)
+            })
+            .collect();
     });
-    show_selected();
+    // SAFETY: a timer of this window.
+    unsafe { SetTimer(Some(window), MOVE, 15, None) };
+    redraw(window);
 }
 
-/// The buttons that are about one mod.
-fn show_selected() {
-    let (folder, one) = (folder(), selected());
-    let has = |extension: &str| folder.as_ref().zip(one.as_ref()).is_some_and(|(folder, one)| folder.beside(&one.name, extension).is_some());
-    enable(REMOVE, one.is_some());
-    enable(SETTINGS, has("ini"));
-    enable(LOG, one.is_none() && folder.as_ref().is_some_and(|folder| folder.path().join("mods.log").is_file()) || has("log"));
+fn note(window: HWND, text: String, rgb: u32) {
+    let time = Duration::from_secs(if rgb == BAD { 9 } else { 5 });
+    with(|app| app.note = Some(Note { text, rgb, until: Instant::now() + time }));
+    // SAFETY: a timer of this window.
+    unsafe { SetTimer(Some(window), FORGET, time.as_millis() as u32 + 50, None) };
+    redraw(window);
 }
 
-struct Selected {
-    name: String,
-    file: PathBuf,
-}
-
-fn selected() -> Option<Selected> {
-    // SAFETY: plain message.
-    let index = unsafe { SendMessageW(control(LIST), LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize) };
-    let folder = folder()?;
-    APP.with(|app| app.mods.borrow().get(usize::try_from(index).ok()?).map(|one| Selected { name: one.name.clone(), file: folder.file_of(one) }))
-}
-
-unsafe fn on_list(window: HWND, l: LPARAM) {
-    // SAFETY: what Windows sends with this message; the record is as long as its code says.
-    let (code, change) = unsafe {
-        let header = &*(l as *const NMHDR);
-        if header.idFrom != FIRST_ID + LIST {
-            return;
-        }
-        if header.code == LVN_KEYDOWN {
-            let key = (*(l as *const NMLVKEYDOWN)).wVKey;
-            match key {
-                VK_DELETE => command(window, REMOVE),
-                VK_F5 => show(window),
-                _ => {}
-            }
-            return;
-        }
-        if header.code != LVN_ITEMCHANGED {
-            return;
-        }
-        (header.code, &*(l as *const NMLISTVIEW))
+fn key(window: HWND, key: VIRTUAL_KEY) {
+    let (chosen, last) = with(|app| (app.chosen, app.mods.len()));
+    let select = |to: usize| {
+        with(|app| {
+            app.chosen = to;
+            app.show_chosen();
+        });
+        redraw(window);
     };
-    if code != LVN_ITEMCHANGED || APP.with(|app| app.filling.get()) {
-        return;
-    }
-    let (old, new) = (change.uOldState & BOX, change.uNewState & BOX);
-    if old != new && old != 0 && new != 0 {
-        let name = APP.with(|app| app.mods.borrow().get(change.iItem as usize).map(|one| one.name.clone()));
-        if let (Some(folder), Some(name)) = (folder(), name) {
-            if let Err(error) = folder.switch(&name, new == TICKED) {
-                tell(window, &error);
-            }
-            show(window);
-        }
-    } else {
-        show_selected();
+    match key {
+        VK_UP => select(chosen.saturating_sub(1)),
+        VK_DOWN => select((chosen + 1).min(last)),
+        VK_HOME => select(0),
+        VK_END => select(last),
+        VK_SPACE | VK_RETURN => act(window, if chosen == last { Action::Add } else { Action::Switch(chosen) }),
+        VK_A => act(window, Action::Add),
+        VK_S => act(window, Action::Settings),
+        VK_L => act(window, Action::Log),
+        VK_F => act(window, Action::Files),
+        VK_DELETE => act(window, Action::Remove),
+        VK_F5 => read(window),
+        _ => {}
     }
 }
 
-fn command(window: HWND, index: usize) {
-    let one = selected();
-    if index == CHANGE {
-        if let Some(path) = choose(window, "Choose cnf.exe", "cnf.exe\0cnf.exe\0") {
-            let found = Folder::of(&path);
-            if let Some(folder) = &found {
+fn act(window: HWND, action: Action) {
+    if action == Action::Change {
+        if let Some(path) = choose(window, "Choose cnf.exe", "cnf.exe\0cnf.exe\0", false).pop() {
+            if let Some(folder) = Folder::of(&path) {
                 remember(folder.path());
-                APP.with(|app| *app.folder.borrow_mut() = found.clone());
+                with(|app| app.folder = Some(folder));
             }
-            show(window);
+            read(window);
         }
         return;
     }
-    let Some(folder) = folder() else {
+    let Some(folder) = with(|app| app.folder.clone()) else {
         return;
     };
-    match index {
-        INSTALL => {
-            let question = "The avrt.dll next to cnf.exe is not the loader. Replace it?\n\nThe old file is kept as avrt.dll.old.";
-            if folder.loader() != Loader::Other || ask(window, question) {
-                report(window, folder.install_loader());
+    let chosen = |f: &dyn Fn(&Mod) -> Option<PathBuf>| with(|app| app.mods.get(app.chosen).and_then(f));
+    match action {
+        Action::Change => {}
+        Action::Install => {
+            let other = folder.loader() == Loader::Other;
+            match folder.install_loader() {
+                Ok(()) if other => note(window, "Loader installed. The avrt.dll that was there is now avrt.dll.old.".into(), GOOD),
+                Ok(()) => note(window, "Loader installed.".into(), GOOD),
+                Err(error) => note(window, error, BAD),
+            }
+            read(window);
+        }
+        Action::Add => {
+            let kinds = "Mods (*.zip, *.dll, *.asi, *.luau)\0*.zip;*.7z;*.rar;*.dll;*.asi;*.luau\0";
+            add(window, &choose(window, "Add mods", kinds, true));
+        }
+        Action::Select(index) => {
+            with(|app| app.chosen = index);
+            redraw(window);
+        }
+        Action::Switch(index) => {
+            let result = with(|app| {
+                app.chosen = index;
+                app.mods.get(index).map(|one| folder.switch(one, !one.on))
+            });
+            if let Some(Err(error)) = result {
+                note(window, error, BAD);
+            }
+            read(window);
+        }
+        Action::Settings => {
+            if let Some(file) = chosen(&|one| folder.beside(one, "ini")) {
+                open(window, &file, &folder);
             }
         }
-        ADD => {
-            if let Some(path) = choose(window, "Add a mod", "Mods (*.dll, *.asi, *.zip)\0*.dll;*.asi;*.zip;*.7z;*.rar\0All files\0*.*\0") {
-                add(window, &[path]);
+        Action::Log => {
+            let file = chosen(&|one| folder.beside(one, "log")).unwrap_or_else(|| folder.path().join("mods.log"));
+            if file.is_file() {
+                open(window, &file, &folder);
+            } else {
+                note(window, "There is no log yet. cnf writes it when it starts.".into(), WARM);
             }
         }
-        REMOVE => {
-            if let Some(one) = one
-                && ask(window, &format!("Move {} to the recycle bin?", one.name))
-            {
-                recycle(window, &one.file);
-            }
-        }
-        SETTINGS | LOG => {
-            let extension = if index == SETTINGS { "ini" } else { "log" };
-            let file = match one {
-                Some(one) => folder.beside(&one.name, extension),
-                None => Some(folder.path().join("mods.log")),
-            };
-            if let Some(file) = file {
-                open(window, &file, folder.path());
-            }
-            return;
-        }
-        OPEN => {
+        Action::Files => {
             let _ = std::fs::create_dir_all(folder.mods_folder());
-            open(window, &folder.mods_folder(), folder.path());
-            return;
+            open(window, &folder.mods_folder(), &folder);
         }
-        START => {
+        Action::Remove => {
+            let files = with(|app| app.mods.get(app.chosen).map(|one| (shown(one), folder.files_of(one))));
+            if let Some((name, files)) = files {
+                if files.iter().all(|file| recycle(window, file)) {
+                    note(window, format!("{name} is in the recycle bin."), DIM);
+                } else {
+                    note(window, format!("{name} could not be removed. Close the game first."), BAD);
+                }
+                read(window);
+            }
+        }
+        Action::Start => {
             let script = folder.path().parent().map(|above| above.join("launch.cmd")).filter(|path| path.is_file());
-            open(window, &script.unwrap_or_else(|| folder.path().join("cnf.exe")), folder.path());
-            return;
+            open(window, &script.unwrap_or_else(|| folder.path().join("cnf.exe")), &folder);
         }
-        _ => return,
     }
-    show(window);
 }
 
 fn add(window: HWND, paths: &[PathBuf]) {
-    if let Some(folder) = folder() {
-        for path in paths {
-            report(window, folder.add(path, &mut |name| ask(window, &format!("{name} is already there. Replace it?"))));
+    let Some(folder) = with(|app| app.folder.clone()) else {
+        return;
+    };
+    let (mut names, mut kept, mut failed) = (Vec::new(), false, None);
+    for path in paths {
+        match folder.add(path) {
+            Ok(added) => {
+                names.extend(added.mods);
+                kept |= added.kept;
+            }
+            Err(error) => failed = Some(error),
         }
-        show(window);
     }
-}
-
-fn report(window: HWND, result: Result<(), String>) {
-    if let Err(error) = result {
-        tell(window, &error);
+    read(window);
+    if let Some(name) = names.first() {
+        with(|app| {
+            app.chosen = app.mods.iter().position(|one| one.name == *name).unwrap_or(app.chosen);
+            app.show_chosen();
+        });
     }
-}
-
-fn tell(window: HWND, text: &str) {
-    // SAFETY: texts that end with a zero.
-    unsafe { MessageBoxW(window, wide(text).as_ptr(), wide(TITLE).as_ptr(), MB_OK | MB_ICONWARNING) };
-}
-
-fn ask(window: HWND, text: &str) -> bool {
-    // SAFETY: texts that end with a zero.
-    unsafe { MessageBoxW(window, wide(text).as_ptr(), wide(TITLE).as_ptr(), MB_YESNO | MB_ICONQUESTION) == IDYES }
+    let kept = if kept { " Settings that were there have been kept." } else { "" };
+    match (failed, names.as_slice()) {
+        (Some(error), _) => note(window, error, BAD),
+        (None, []) => {}
+        (None, [name]) => note(window, format!("{} added.{kept}", stem(name)), GOOD),
+        (None, several) => note(window, format!("{} files added.{kept}", several.len()), GOOD),
+    }
 }
 
 /// Opens a file or folder as a double click does.
-fn open(window: HWND, path: &Path, folder: &Path) {
+fn open(window: HWND, path: &Path, folder: &Folder) {
     // SAFETY: texts that end with a zero.
-    let result = unsafe { ShellExecuteW(window, null(), wide(path).as_ptr(), null(), wide(folder).as_ptr(), SW_SHOWNORMAL) };
-    if result as usize <= 32 {
-        tell(window, &format!("{} could not be opened.", path.display()));
+    let result = unsafe { ShellExecuteW(Some(window), None, &HSTRING::from(path), None, &HSTRING::from(folder.path()), SW_SHOWNORMAL) };
+    if result.0 as usize <= 32 {
+        note(window, format!("{} could not be opened.", path.display()), BAD);
     }
 }
 
-fn recycle(window: HWND, path: &Path) {
+fn recycle(window: HWND, path: &Path) -> bool {
     let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
-    let flags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as u16;
-    let mut action = SHFILEOPSTRUCTW { hwnd: window, wFunc: FO_DELETE, pFrom: from.as_ptr(), fFlags: flags, ..Default::default() };
+    let flags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16;
+    let mut action = SHFILEOPSTRUCTW { hwnd: window, wFunc: FO_DELETE, pFrom: PCWSTR(from.as_ptr()), fFlags: flags, ..Default::default() };
     // SAFETY: a list of one path that ends with two zeros.
-    if unsafe { SHFileOperationW(&mut action) } != 0 || path.exists() {
-        tell(window, "The file could not be removed. Close the game first.");
-    }
+    unsafe { SHFileOperationW(&mut action) == 0 && !path.exists() }
 }
 
 /// `kinds` is a list of names and patterns, each of them followed by a zero.
-fn choose(window: HWND, title: &str, kinds: &str) -> Option<PathBuf> {
-    let (title, kinds, mut file) = (wide(title), wide(kinds), vec![0u16; 32_768]);
+fn choose(window: HWND, title: &str, kinds: &str, several: bool) -> Vec<PathBuf> {
+    let (title, kinds, mut file) = (HSTRING::from(title), HSTRING::from(kinds), vec![0u16; 32_768]);
+    let more = if several { OFN_ALLOWMULTISELECT | OFN_EXPLORER } else { Default::default() };
     let mut request = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: window,
-        lpstrFilter: kinds.as_ptr(),
-        lpstrFile: file.as_mut_ptr(),
+        lpstrFilter: PCWSTR(kinds.as_ptr()),
+        lpstrFile: PWSTR(file.as_mut_ptr()),
         nMaxFile: file.len() as u32,
-        lpstrTitle: title.as_ptr(),
-        Flags: OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR,
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        Flags: OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | more,
         ..Default::default()
     };
     // SAFETY: a record of the size given, with buffers that live as long as the call.
-    let chosen = unsafe { GetOpenFileNameW(&mut request) } != 0;
-    let length = file.iter().position(|&c| c == 0).unwrap_or(0);
-    chosen.then(|| std::ffi::OsString::from_wide(&file[..length]).into())
+    if !unsafe { GetOpenFileNameW(&mut request) }.as_bool() {
+        return Vec::new();
+    }
+    // One path, or a folder and the names of files in it.
+    let mut parts = file.split(|&c| c == 0).take_while(|part| !part.is_empty()).map(|part| PathBuf::from(OsString::from_wide(part)));
+    let first = parts.next().unwrap_or_default();
+    let names: Vec<PathBuf> = parts.map(|name| first.join(name)).collect();
+    if names.is_empty() { vec![first] } else { names }
+}
+
+fn stem(name: &str) -> &str {
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
+fn shown(one: &Mod) -> String {
+    stem(&one.name).to_owned()
+}
+
+/// The dot and the words behind a mod.
+fn told(one: &Mod) -> (u32, String, u32) {
+    match (&one.state, one.place) {
+        _ if !one.on => (HAIR, "Off".into(), DIM),
+        (State::Loaded, _) => (GOOD, "Loaded".into(), DIM),
+        (State::New, _) => (ACCENT, "Not started yet".into(), DIM),
+        (State::Plugin(_), Place::Scripts) => (ACCENT, "VISE script".into(), DIM),
+        (State::Plugin(other), _) => (ACCENT, format!("{} plugin", stem(other)), DIM),
+        (State::Failed(error), _) => (BAD, error.clone(), BAD),
+    }
+}
+
+impl App {
+    /// Moves the switches on. False when all are where they belong.
+    fn move_on(&mut self) -> bool {
+        let mut moving = false;
+        for one in &self.mods {
+            let to = f32::from(u8::from(one.on));
+            let at = self.switches.entry(one.name.clone()).or_insert(to);
+            *at = if (to - *at).abs() < 0.13 { to } else { *at + 0.13 * (to - *at).signum() };
+            moving |= *at != to;
+        }
+        moving
+    }
+
+    fn show_chosen(&mut self) {
+        // The list's height is known when it is drawn; `paint` keeps the row inside then.
+        self.scroll = f32::NAN;
+    }
+
+    fn paint(&mut self, window: HWND) {
+        self.spots.clear();
+        // Out of the way while it draws, which changes the rest.
+        if let Some(mut look) = self.look.take() {
+            let _ = look.paint(window, |look, width, height| self.draw(look, width, height));
+            self.look = Some(look);
+        }
+    }
+
+    fn draw(&mut self, look: &Look, width: f32, height: f32) {
+        self.draw_head(look, width);
+        let Some(folder) = self.folder.clone() else {
+            let middle = rect(EDGE, height / 2.0 - 50.0, EDGE.mul_add(-2.0, width), 30.0);
+            look.text("Choose cnf.exe in the folder cnf was unpacked to.", Font::Body, Side::Middle, middle, DIM);
+            self.button(look, "Choose", width / 2.0 - 60.0, height / 2.0 - 4.0, 120.0, Action::Change);
+            return;
+        };
+        self.draw_loader(look, width);
+        self.draw_list(look, rect(0.0, HEAD + LOADER, width, height - HEAD - LOADER - FOOT));
+        self.draw_foot(look, &folder, width, height);
+        if let Some(note) = &self.note {
+            let plate = rect(EDGE - 14.0, height - FOOT - 6.0 - ROW, (EDGE - 14.0).mul_add(-2.0, width), ROW);
+            look.fill(plate, 0.0, RAISED, 1.0);
+            look.fill(Rect { right: plate.left + 4.0, ..plate }, 0.0, note.rgb, 1.0);
+            look.text(&note.text, Font::Body, Side::Left, Rect { left: EDGE, right: plate.right - 14.0, ..plate }, WHITE);
+        }
+    }
+
+    fn draw_head(&mut self, look: &Look, width: f32) {
+        look.fill(rect(0.0, 0.0, width, HEAD), 0.0, BAND, 1.0);
+        look.text("MODS", Font::Small, Side::Left, rect(EDGE, 18.0, 200.0, 20.0), DIM);
+        let line = |left: f32, width: f32| rect(left, 38.0, width, 40.0);
+        let Some(folder) = &self.folder else {
+            look.text("cnf was not found", Font::Title, Side::Left, line(EDGE, width - 2.0 * EDGE), WHITE);
+            return;
+        };
+        // The folder cnf was unpacked to says more than the `bin` in it.
+        let named = folder.path().parent().filter(|_| folder.path().ends_with("bin")).unwrap_or(folder.path());
+        let name = named.file_name().map_or_else(|| "cnf".into(), |name| name.to_string_lossy().into_owned());
+        let count = format!("{} / {}", self.mods.iter().filter(|one| one.on).count(), self.mods.len());
+        let space = width - 2.0 * EDGE - look.width(&count, Font::Title) - 100.0;
+        let used = look.width(&name, Font::Title).min(space);
+        look.text(&name, Font::Title, Side::Left, line(EDGE, used + 2.0), WHITE);
+        look.text(&count, Font::Title, Side::Right, line(width / 2.0, width / 2.0 - EDGE), WHITE);
+        let change = rect(EDGE + used + 14.0, 44.0, look.width("Change", Font::Small) + 4.0, 32.0);
+        look.text("Change", Font::Small, Side::Left, change, if self.hover == Some(Action::Change) { WHITE } else { ACCENT });
+        self.spots.push((change, Action::Change));
+    }
+
+    fn draw_loader(&mut self, look: &Look, width: f32) {
+        look.fill(rect(0.0, HEAD, width, LOADER), 0.0, PLATE, 1.0);
+        let middle = HEAD + LOADER / 2.0;
+        let (rgb, name, text, button) = match &self.loader {
+            Some(Loader::Ready(version)) => (GOOD, format!("Loader {version}"), "Installed", None),
+            Some(Loader::Old(version)) => (WARM, format!("Loader {version}"), "There is a newer one", Some("Update")),
+            Some(Loader::Other) => (WARM, "Loader".into(), "Another avrt.dll is in its place", Some("Replace")),
+            _ => (BAD, "Loader".into(), "Not installed. Mods need it.", Some("Install")),
+        };
+        look.dot(EDGE + 6.0, middle, 5.0, rgb);
+        look.text(&name, Font::Body, Side::Left, rect(EDGE + 26.0, HEAD, 240.0, LOADER), WHITE);
+        let right = if button.is_some() { width - EDGE - 110.0 } else { width - EDGE };
+        look.text(text, Font::Body, Side::Right, rect(EDGE + 200.0, HEAD, right - EDGE - 200.0, LOADER), DIM);
+        if let Some(button) = button {
+            self.button(look, button, width - EDGE - 94.0, middle - 16.0, 94.0, Action::Install);
+        }
+    }
+
+    fn draw_list(&mut self, look: &Look, area: Rect) {
+        // The row that adds mods comes after the last one and is always in sight.
+        let area = Rect { top: area.top + 6.0, bottom: area.bottom - 6.0 - ROW, ..area };
+        let (height, all) = (area.bottom - area.top, self.mods.len() as f32 * ROW);
+        if self.scroll.is_nan() {
+            self.scroll = self.chosen as f32 * ROW - (height - ROW) / 2.0;
+        }
+        self.scroll = self.scroll.clamp(0.0, (all - height).max(0.0));
+        let row = |top: f32| rect(EDGE - 14.0, top, (EDGE - 14.0).mul_add(-2.0, area.right), ROW);
+        look.clip(area);
+        for index in 0..self.mods.len() {
+            let row = row((index as f32).mul_add(ROW, area.top - self.scroll));
+            if row.bottom > area.top && row.top < area.bottom {
+                let seen = Rect { top: row.top.max(area.top), bottom: row.bottom.min(area.bottom), ..row };
+                self.draw_row(look, index, row, seen);
+            }
+        }
+        look.unclip();
+        let last = row(area.top + all.min(height));
+        self.draw_row(look, self.mods.len(), last, last);
+        if all > height {
+            let part = height / all;
+            look.fill(rect(area.right - 9.0, self.scroll.mul_add(part, area.top), 3.0, height * part), 1.5, HAIR, 1.0);
+        }
+    }
+
+    fn draw_row(&mut self, look: &Look, index: usize, row: Rect, seen: Rect) {
+        let (adds, left, right) = (index == self.mods.len(), EDGE + 26.0, row.right - 14.0);
+        let hover = self.hover == Some(Action::Select(index)) || self.hover == Some(Action::Switch(index)) || adds && self.hover == Some(Action::Add);
+        if self.chosen == index {
+            look.fade(row, 0x3A_3C_46, 0x25_27_30);
+            look.fill(Rect { right: row.left + 4.0, ..row }, 0.0, WHITE, 1.0);
+        } else if hover {
+            look.fill(row, 0.0, 0x22_25_2D, 1.0);
+        }
+        if index > 0 && self.chosen != index && self.chosen + 1 != index {
+            look.fill(rect(EDGE, row.top, right - EDGE, 1.0), 0.0, HAIR, 0.7);
+        }
+        let line = |left: f32, right: f32| Rect { left, right, ..row };
+        let Some(one) = self.mods.get(index) else {
+            look.text("+", Font::Body, Side::Middle, line(EDGE - 2.0, EDGE + 14.0), ACCENT);
+            look.text("Add mods", Font::Body, Side::Left, line(left, right), WHITE);
+            look.text("Drop .zip, .dll, .asi or .luau files here", Font::Body, Side::Right, line(left + 90.0, right), DIM);
+            self.spots.push((seen, Action::Add));
+            return;
+        };
+        let (rgb, text, words) = told(one);
+        let (name, belongs) = (shown(one), if matches!(one.place, Place::Plugins | Place::Scripts) { 22.0 } else { 0.0 });
+        look.dot(EDGE + 6.0 + belongs, (row.top + row.bottom) / 2.0, 5.0, rgb);
+        let (left, used) = (left + belongs, look.width(&name, Font::Body).min(280.0));
+        look.text(&name, Font::Body, Side::Left, line(left, left + used + 2.0), if one.on { WHITE } else { DIM });
+        let mut end = left + used;
+        if let Some(version) = &one.version {
+            look.text(version, Font::Small, Side::Left, Rect { top: row.top + 2.0, ..line(end + 10.0, end + 110.0) }, DIM);
+            end += 12.0 + look.width(version, Font::Small);
+        }
+        let at = self.switches.get(&one.name).copied().unwrap_or(0.0);
+        let switch = rect(right - 38.0, f32::midpoint(row.top, row.bottom) - 10.0, 38.0, 20.0);
+        look.text(&text, Font::Body, Side::Right, line(end + 16.0, switch.left - 18.0), words);
+        look.fill(switch, 10.0, between(HAIR, ACCENT, at), 1.0);
+        look.dot(at.mul_add(18.0, switch.left + 10.0), switch.top + 10.0, 7.0, between(DIM, WHITE, at));
+        self.spots.push((seen, Action::Select(index)));
+        self.spots.push((Rect { left: switch.left - 12.0, right: row.right, ..seen }, Action::Switch(index)));
+    }
+
+    fn draw_foot(&mut self, look: &Look, folder: &Folder, width: f32, height: f32) {
+        let top = height - FOOT;
+        look.fill(rect(0.0, top, width, 1.0), 0.0, HAIR, 0.7);
+        let one = self.mods.get(self.chosen);
+        let mut keys = vec![match one {
+            Some(one) => ("Space", if one.on { "Turn off" } else { "Turn on" }, Action::Switch(self.chosen)),
+            None => ("Space", "Add", Action::Add),
+        }];
+        if one.is_some_and(|one| folder.beside(one, "ini").is_some()) {
+            keys.push(("S", "Settings", Action::Settings));
+        }
+        keys.extend([("L", "Log", Action::Log), ("F", "Folder", Action::Files)]);
+        if one.is_some() {
+            keys.push(("Del", "Remove", Action::Remove));
+        }
+        let (mut x, middle) = (EDGE, top + FOOT / 2.0);
+        for (key, word, action) in keys {
+            let cap = rect(x, middle - 11.0, (look.width(key, Font::Key) + 14.0).max(24.0), 22.0);
+            let word_width = look.width(word, Font::Small);
+            let spot = rect(x, middle - 16.0, cap.right - x + 8.0 + word_width, 32.0);
+            let hover = self.hover == Some(action) && !matches!(action, Action::Switch(_)) && action != Action::Add;
+            look.fill(cap, 4.0, if hover { ACCENT } else { WHITE }, 1.0);
+            look.text(key, Font::Key, Side::Middle, cap, BAND);
+            look.text(word, Font::Small, Side::Left, rect(cap.right + 8.0, middle - 16.0, word_width + 2.0, 32.0), WHITE);
+            self.spots.push((spot, action));
+            x = spot.right + 20.0;
+        }
+        self.button(look, "Start cnf", width - EDGE - 120.0, middle - 18.0, 120.0, Action::Start);
+    }
+
+    fn button(&mut self, look: &Look, text: &str, x: f32, y: f32, width: f32, action: Action) {
+        let area = rect(x, y, width, if action == Action::Start || action == Action::Change { 36.0 } else { 32.0 });
+        let hover = self.hover == Some(action);
+        look.fill(area, 0.0, if hover { ACCENT } else { WHITE }, 1.0);
+        look.text(text, Font::Body, Side::Middle, area, if hover { WHITE } else { BAND });
+        self.spots.push((area, action));
+    }
 }
 
 /// Where the folder chosen last is kept.

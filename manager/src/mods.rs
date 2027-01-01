@@ -1,18 +1,29 @@
 //! The files: cnf's folder, the loader and the mods in it.
 
 use std::cmp::Ordering;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{Error, ErrorKind};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW};
+use windows::core::{HSTRING, w};
+
 /// The loader this program installs.
 const LOADER: &[u8] = include_bytes!(env!("LOADER"));
 const LOADER_FILE: &str = "avrt.dll";
 const PROGRAM: &str = "cnf.exe";
 const OFF: &str = ".disabled";
+/// VISE lies next to `cnf.exe` and is started by its `xinput1_4.dll`. Without that file it is off; the name for it is the one VISE's own tools use.
+const VISE: &str = "VISE";
+const VISE_CORE: &str = "vise_core.dll";
+const VISE_START: [&str; 2] = ["xinput1_4.dll.off", "xinput1_4.dll"];
+/// What belongs to VISE in its download.
+const VISE_PARTS: [&str; 9] = [VISE_CORE, VISE_START[1], "vise.ini", "vise-bundle.json", "plugins", "profiles", "scripts", "licenses", "mods"];
+/// A name every plugin made for VISE has in it.
+const VISE_PLUGIN: &[u8] = b"vise_plugin_";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -30,7 +41,58 @@ pub struct Mod {
     /// The file's name without the ending that switches it off.
     pub name: String,
     pub on: bool,
-    pub state: String,
+    pub place: Place,
+    pub version: Option<String>,
+    /// What became of it when cnf last started.
+    pub state: State,
+}
+
+/// Where a mod lies, seen from `cnf.exe`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Mods,
+    /// Next to `cnf.exe`: VISE itself.
+    Beside,
+    /// `plugins` and `scripts`, for VISE.
+    Plugins,
+    Scripts,
+}
+
+impl Place {
+    const fn folder(self) -> &'static str {
+        match self {
+            Self::Mods => "mods",
+            Self::Beside => "",
+            Self::Plugins => "plugins",
+            Self::Scripts => "scripts",
+        }
+    }
+
+    const fn endings(self) -> &'static [&'static str] {
+        match self {
+            Self::Mods => &["dll", "asi"],
+            Self::Beside => &[],
+            Self::Plugins => &["asi"],
+            Self::Scripts => &["luau"],
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum State {
+    New,
+    Loaded,
+    /// Another mod loads it.
+    Plugin(String),
+    Failed(String),
+}
+
+/// What [`Folder::add`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Added {
+    pub mods: Vec<String>,
+    /// Settings that were there already and have been left as they are.
+    pub kept: bool,
 }
 
 /// The folder `cnf.exe` lies in.
@@ -74,56 +136,147 @@ impl Folder {
         fs::create_dir_all(self.mods_folder()).map_err(|error| explain(&error))
     }
 
+    fn has_vise(&self) -> bool {
+        self.0.join(VISE_CORE).is_file()
+    }
+
     pub fn mods(&self) -> Vec<Mod> {
         let log = fs::read_to_string(self.0.join("mods.log")).unwrap_or_default();
-        let names = fs::read_dir(self.mods_folder()).into_iter().flatten().flatten().filter(|entry| entry.path().is_file());
-        let mut mods: Vec<Mod> = names.filter_map(|entry| to_mod(&entry.file_name().to_string_lossy(), &log)).collect();
+        let mut mods = self.mods_in(Place::Mods, &log);
+        if self.has_vise() {
+            let state = if log.lines().any(|line| line.starts_with(VISE_CORE)) { State::Loaded } else { State::New };
+            let on = self.0.join(VISE_START[1]).is_file();
+            mods.push(Mod { name: VISE.to_owned(), on, place: Place::Beside, version: version_of(&self.0.join(VISE_CORE)), state });
+            mods.extend([Place::Plugins, Place::Scripts].into_iter().flat_map(|place| self.mods_in(place, &log)));
+        }
+        mods
+    }
+
+    fn mods_in(&self, place: Place, log: &str) -> Vec<Mod> {
+        let files = fs::read_dir(self.0.join(place.folder())).into_iter().flatten().flatten().filter(|entry| entry.path().is_file());
+        let one = |entry: fs::DirEntry| Some(Mod { version: version_of(&entry.path()), ..to_mod(&entry.file_name().to_string_lossy(), place, log)? });
+        let mut mods: Vec<Mod> = files.filter_map(one).collect();
         mods.sort_by_key(|one| one.name.to_lowercase());
         mods
     }
 
-    fn file(&self, name: &str, on: bool) -> PathBuf {
-        self.mods_folder().join(if on { name.to_owned() } else { format!("{name}{OFF}") })
-    }
-
-    pub fn switch(&self, name: &str, on: bool) -> Result<(), String> {
-        if self.file(name, on).exists() {
-            return Err(format!("{name} is there twice, switched on and off. Remove one of the two files first."));
+    fn file(&self, one: &Mod, on: bool) -> PathBuf {
+        match one.place {
+            Place::Beside => self.0.join(VISE_START[usize::from(on)]),
+            place if on => self.0.join(place.folder()).join(&one.name),
+            place => self.0.join(place.folder()).join(format!("{}{OFF}", one.name)),
         }
-        fs::rename(self.file(name, !on), self.file(name, on)).map_err(|error| explain(&error))
     }
 
-    /// The mod's file as it is now.
-    pub fn file_of(&self, one: &Mod) -> PathBuf {
-        self.file(&one.name, one.on)
+    pub fn switch(&self, one: &Mod, on: bool) -> Result<(), String> {
+        if self.file(one, on).exists() {
+            return Err(format!("{} is there twice, switched on and off. Remove one of the two files first.", one.name));
+        }
+        fs::rename(self.file(one, !on), self.file(one, on)).map_err(|error| explain(&error))
     }
 
-    /// A file with the mod's name and another ending, for example its settings.
-    pub fn beside(&self, name: &str, extension: &str) -> Option<PathBuf> {
-        Some(self.mods_folder().join(name).with_extension(extension)).filter(|path| path.is_file())
+    /// What goes when the mod is removed. Its settings stay.
+    pub fn files_of(&self, one: &Mod) -> Vec<PathBuf> {
+        let core = (one.place == Place::Beside).then(|| self.0.join(VISE_CORE));
+        [Some(self.file(one, one.on)), core].into_iter().flatten().filter(|path| path.exists()).collect()
     }
 
-    /// Copies a mod into the mods folder: a file, a folder, or an archive with one of them in it. `replace` is asked before a file is overwritten.
-    pub fn add(&self, path: &Path, replace: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
-        let mods = self.mods_folder();
-        fs::create_dir_all(&mods).map_err(|error| explain(&error))?;
-        let name = path.file_name().unwrap_or_default();
+    /// The mod's settings (`ini`) or log.
+    pub fn beside(&self, one: &Mod, extension: &str) -> Option<PathBuf> {
+        let name = if one.place == Place::Beside { "vise.dll" } else { &one.name };
+        Some(self.0.join(one.place.folder()).join(name).with_extension(extension)).filter(|path| path.is_file())
+    }
+
+    /// Copies a mod to where it belongs: a file, a folder, or an archive with one of them in it. An older one is replaced, its settings (`.ini`) stay.
+    pub fn add(&self, path: &Path) -> Result<Added, String> {
+        let (name, mut added) = (path.file_name().unwrap_or_default().to_string_lossy(), Added::default());
         if path.is_dir() {
-            return match folder_with_mods(path)? {
-                Some(folder) => copy_content(&folder, &mods, replace),
-                None => copy(path, &mods.join(name), replace),
-            };
+            self.add_folder(path, &name, &mut added)?;
+        } else if has_extension(path, &["zip", "7z", "rar"]) {
+            self.add_folder(&Unpacked::new(path)?.0, &name, &mut added)?;
+        } else if let Some(place) = place_of(path) {
+            copy(path, &self.folder_for(place, &name)?.join(path.file_name().unwrap_or_default()), &mut added)?;
+        } else {
+            return Err(format!("{name} is not a mod. Mods are .dll, .asi, .luau or .zip files."));
         }
-        if has_extension(path, &["zip", "7z", "rar"]) {
-            let unpacked = Unpacked::new(path)?;
-            let folder = folder_with_mods(&unpacked.0)?.ok_or_else(|| format!("There is no .dll or .asi file in {}.", name.to_string_lossy()))?;
-            return copy_content(&folder, &mods, replace);
-        }
-        if has_extension(path, &["exe", "msi", "bat", "cmd", "ps1"]) {
-            return Err(format!("{} is a program, not a mod. If it is an installer, start it yourself.", name.to_string_lossy()));
-        }
-        copy(path, &mods.join(name), replace)
+        Ok(added)
     }
+
+    fn add_folder(&self, top: &Path, name: &str, added: &mut Added) -> Result<(), String> {
+        let folders = folders_with_mods(top)?;
+        if let Some(vise) = folders.iter().find(|folder| folder.join(VISE_CORE).is_file()) {
+            for part in VISE_PARTS.iter().filter(|part| vise.join(part).exists()) {
+                copy(&vise.join(part), &self.0.join(part), added)?;
+            }
+            // Switched off or not before, it is on now.
+            let _ = fs::remove_file(self.0.join(VISE_START[0]));
+            added.mods = vec![VISE.to_owned()];
+            return Ok(());
+        }
+        // A mod may have a folder for each place, named as the place is.
+        let names_place = |folder: &PathBuf| [Place::Mods, Place::Plugins, Place::Scripts].iter().any(|place| folder.ends_with(place.folder()));
+        match folders.as_slice() {
+            [] => return Err(format!("There is no mod in {name}.")),
+            [_] => {}
+            several if several.iter().all(names_place) => {}
+            several => {
+                let names: Vec<_> = several.iter().map(|path| path.file_name().unwrap_or_default().to_string_lossy()).collect();
+                return Err(format!("There is more than one folder with mods in {name}: {}. Drop the one you want.", names.join(", ")));
+            }
+        }
+        for folder in &folders {
+            let places: Vec<Place> = paths_in(folder)?.iter().filter_map(|path| place_of(path)).collect();
+            let place = [Place::Plugins, Place::Mods].into_iter().find(|place| places.contains(place)).unwrap_or(Place::Scripts);
+            copy_content(folder, &self.folder_for(place, name)?, added)?;
+        }
+        Ok(())
+    }
+
+    fn folder_for(&self, place: Place, name: &str) -> Result<PathBuf, String> {
+        if place != Place::Mods && !self.has_vise() {
+            return Err(format!("{name} is made for VISE, which is not installed. Add VISE first."));
+        }
+        let folder = self.0.join(place.folder());
+        fs::create_dir_all(&folder).map_err(|error| explain(&error))?;
+        Ok(folder)
+    }
+}
+
+/// Where a mod's file belongs. None if it is not a mod.
+fn place_of(path: &Path) -> Option<Place> {
+    let for_vise = || fs::read(path).is_ok_and(|file| file.windows(VISE_PLUGIN.len()).any(|bytes| bytes == VISE_PLUGIN));
+    match path {
+        _ if !path.is_file() => None,
+        _ if has_extension(path, &["luau"]) => Some(Place::Scripts),
+        _ if has_extension(path, &["asi"]) && for_vise() => Some(Place::Plugins),
+        _ if has_extension(path, &["dll", "asi"]) => Some(Place::Mods),
+        _ => None,
+    }
+}
+
+fn paths_in(folder: &Path) -> Result<Vec<PathBuf>, String> {
+    Ok(fs::read_dir(folder).map_err(|error| explain(&error))?.flatten().map(|entry| entry.path()).collect())
+}
+
+/// The version Windows shows in the file's properties.
+fn version_of(path: &Path) -> Option<String> {
+    let name = HSTRING::from(path);
+    // SAFETY: a buffer of the size Windows asks for; what is read lies in it.
+    let version = unsafe {
+        let mut data = vec![0u8; GetFileVersionInfoSizeW(&name, None) as usize];
+        if data.is_empty() {
+            return None;
+        }
+        GetFileVersionInfoW(&name, None, data.len() as u32, data.as_mut_ptr().cast()).ok()?;
+        let (mut found, mut length) = (std::ptr::null_mut(), 0);
+        if !VerQueryValueW(data.as_ptr().cast(), w!("\\"), &mut found, &mut length).as_bool() || (length as usize) < size_of::<VS_FIXEDFILEINFO>() {
+            return None;
+        }
+        found.cast::<VS_FIXEDFILEINFO>().read_unaligned()
+    };
+    let parts = [version.dwFileVersionMS >> 16, version.dwFileVersionMS & 0xFFFF, version.dwFileVersionLS >> 16, version.dwFileVersionLS & 0xFFFF];
+    let length = if parts[3] == 0 { 3 } else { 4 };
+    (parts != [0; 4]).then(|| parts[..length].iter().map(u32::to_string).collect::<Vec<_>>().join("."))
 }
 
 /// An archive unpacked into a new folder, which is deleted afterwards.
@@ -154,82 +307,76 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension().is_some_and(|own| extensions.iter().any(|extension| own.eq_ignore_ascii_case(extension)))
 }
 
-fn to_mod(file: &str, log: &str) -> Option<Mod> {
+fn to_mod(file: &str, place: Place, log: &str) -> Option<Mod> {
     let (name, on) = match file.len().checked_sub(OFF.len()).and_then(|at| file.split_at_checked(at)) {
         Some((name, end)) if end.eq_ignore_ascii_case(OFF) => (name, false),
         _ => (file, true),
     };
-    if !has_extension(Path::new(name), &["dll", "asi"]) {
+    if !has_extension(Path::new(name), place.endings()) {
         return None;
     }
     let result = log.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(": "));
     let state = match result {
-        _ if !on => "Off".to_owned(),
-        None => "Not started yet".to_owned(),
-        Some("loaded") => "Loaded".to_owned(),
-        Some(text) => match (text.strip_prefix("left to "), text.strip_prefix("not loaded: ")) {
-            (Some(other), _) => format!("Plugin of {other}"),
-            (_, Some(error)) => format!("Failed: {error}"),
-            _ => text.to_owned(),
+        _ if place != Place::Mods => State::Plugin(VISE.to_owned()),
+        None => State::New,
+        Some("loaded") => State::Loaded,
+        Some(text) => match text.strip_prefix("left to ") {
+            Some(other) => State::Plugin(other.to_owned()),
+            None => State::Failed(reason(text.strip_prefix("not loaded: ").unwrap_or(text)).to_owned()),
         },
     };
-    Some(Mod { name: name.to_owned(), on, state })
+    Some(Mod { name: name.to_owned(), on, place, version: None, state })
 }
 
-/// The folder nearest to the top with a mod in it. An error if there is more than one at that depth.
-fn folder_with_mods(top: &Path) -> Result<Option<PathBuf>, String> {
+/// Without the number Rust puts after the system's text.
+fn reason(text: &str) -> &str {
+    text.rsplit_once(" (os error ").map_or(text, |(text, _)| text)
+}
+
+/// The folders nearest to the top with a mod in them.
+fn folders_with_mods(top: &Path) -> Result<Vec<PathBuf>, String> {
     let mut level = vec![top.to_path_buf()];
     while !level.is_empty() {
         let (mut found, mut below) = (Vec::new(), Vec::new());
         for folder in level {
-            let paths: Vec<PathBuf> = fs::read_dir(&folder).map_err(|error| explain(&error))?.flatten().map(|entry| entry.path()).collect();
-            if paths.iter().any(|path| path.is_file() && has_extension(path, &["dll", "asi"])) {
+            let paths = paths_in(&folder)?;
+            if paths.iter().any(|path| place_of(path).is_some()) {
                 found.push(folder);
             }
             below.extend(paths.into_iter().filter(|path| path.is_dir()));
         }
-        match found.len() {
-            0 => level = below,
-            1 => return Ok(found.pop()),
-            _ => {
-                let names: Vec<_> = found.iter().map(|path| path.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
-                return Err(format!("There is more than one folder with mods: {}. Drop the one you want.", names.join(", ")));
-            }
+        if !found.is_empty() {
+            return Ok(found);
         }
+        level = below;
     }
-    Ok(None)
+    Ok(Vec::new())
 }
 
-fn copy_content(from: &Path, to: &Path, replace: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
-    for entry in fs::read_dir(from).map_err(|error| explain(&error))?.flatten() {
-        copy(&entry.path(), &to.join(entry.file_name()), replace)?;
+fn copy_content(from: &Path, to: &Path, added: &mut Added) -> Result<(), String> {
+    for path in paths_in(from)? {
+        copy(&path, &to.join(path.file_name().unwrap_or_default()), added)?;
     }
     Ok(())
 }
 
-fn copy(from: &Path, to: &Path, replace: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
+fn copy(from: &Path, to: &Path, added: &mut Added) -> Result<(), String> {
     if from.is_dir() {
         fs::create_dir_all(to).map_err(|error| explain(&error))?;
-        return copy_content(from, to, replace);
+        return copy_content(from, to, added);
     }
-    let name = to.file_name().unwrap_or_default();
-    // A mod that is switched off is replaced and stays off.
-    let off = to.with_file_name([name, OsStr::new(OFF)].concat_os());
-    let to = if off.is_file() { off } else { to.to_path_buf() };
-    if from == to || (to.exists() && !replace(&name.to_string_lossy())) {
+    if has_extension(to, &["ini"]) && to.exists() {
+        added.kept |= from != to;
         return Ok(());
     }
-    fs::copy(from, &to).map(drop).map_err(|error| explain(&error))
-}
-
-trait ConcatOs {
-    fn concat_os(self) -> std::ffi::OsString;
-}
-
-impl ConcatOs for [&OsStr; 2] {
-    fn concat_os(self) -> std::ffi::OsString {
-        self.into_iter().collect()
+    let name = to.file_name().unwrap_or_default();
+    if has_extension(to, &["dll", "asi", "luau"]) {
+        added.mods.push(name.to_string_lossy().into_owned());
     }
+    // A mod that is switched off is replaced and stays off.
+    let off = to.with_file_name([name, OsStr::new(OFF)].into_iter().collect::<OsString>());
+    let to = if off.is_file() { off } else { to.to_path_buf() };
+    if from == to { Ok(()) } else { fs::copy(from, &to).map(drop).map_err(|error| explain(&error)) }
 }
 
 fn explain(error: &Error) -> String {
@@ -308,14 +455,14 @@ mod tests {
 
     #[test]
     fn mods_have_the_state_the_log_gives_them() {
-        let log = "cnf-loader 0.3.0\na.dll: loaded\nb.asi: left to ViceHook.dll\nc.dll: not loaded: no\n";
-        let state = |file: &str| to_mod(file, log).map(|one| (one.name, one.on, one.state));
-        let expected = |name: &str, on: bool, state: &str| Some((name.to_owned(), on, state.to_owned()));
-        assert_eq!(state("a.dll"), expected("a.dll", true, "Loaded"));
-        assert_eq!(state("b.asi"), expected("b.asi", true, "Plugin of ViceHook.dll"));
-        assert_eq!(state("c.dll"), expected("c.dll", true, "Failed: no"));
-        assert_eq!(state("d.dll"), expected("d.dll", true, "Not started yet"));
-        assert_eq!(state("a.dll.DISABLED"), expected("a.dll", false, "Off"));
+        let log = "cnf-loader 0.3.0\na.dll: loaded\nb.asi: left to ViceHook.dll\nc.dll: not loaded: no (os error 126)\n";
+        let state = |file: &str| to_mod(file, Place::Mods, log);
+        let expected = |name: &str, on: bool, state: State| Some(Mod { name: name.to_owned(), on, place: Place::Mods, version: None, state });
+        assert_eq!(state("a.dll"), expected("a.dll", true, State::Loaded));
+        assert_eq!(state("b.asi"), expected("b.asi", true, State::Plugin("ViceHook.dll".into())));
+        assert_eq!(state("c.dll"), expected("c.dll", true, State::Failed("no".into())));
+        assert_eq!(state("d.dll"), expected("d.dll", true, State::New));
+        assert_eq!(state("a.dll.DISABLED"), expected("a.dll", false, State::Loaded));
         assert_eq!(state("a.ini"), None);
         assert_eq!(state("ü"), None);
     }
@@ -334,26 +481,61 @@ mod tests {
         let tar = Command::new(r"C:\Windows\System32\tar.exe").arg("-a").arg("-cf").arg(&zip).arg("-C").arg(above.join("new")).arg(".").status();
         assert!(tar.expect("tar runs").success());
 
-        let mut never = |name: &str| panic!("{name} is new");
-        folder.add(&zip, &mut never).expect("added");
+        assert_eq!(folder.add(&zip).expect("added"), Added { mods: vec!["one.dll".into()], kept: false });
         assert_eq!(files(&folder.mods_folder()), ["one.dll", "one.ini", "scripts"]);
-        assert!(folder.beside("one.dll", "ini").is_some());
+        assert!(folder.beside(&folder.mods()[0], "ini").is_some());
 
-        folder.switch("one.dll", false).expect("off");
-        assert_eq!(folder.mods(), [Mod { name: "one.dll".into(), on: false, state: "Off".into() }]);
+        folder.switch(&folder.mods()[0], false).expect("off");
+        assert_eq!(folder.mods(), [Mod { name: "one.dll".into(), on: false, place: Place::Mods, version: None, state: State::New }]);
         fs::write(new.join("one.dll"), "2").expect("a file");
-        folder.add(&above.join("new"), &mut |name| name == "one.dll").expect("added");
+        fs::write(folder.mods_folder().join("one.ini"), "mine").expect("a file");
+        assert_eq!(folder.add(&above.join("new")).expect("added"), Added { mods: vec!["one.dll".into()], kept: true });
+        assert_eq!(fs::read_to_string(folder.mods_folder().join("one.ini")).expect("still there"), "mine");
         assert_eq!(fs::read_to_string(folder.mods_folder().join("one.dll.disabled")).expect("replaced, still off"), "2");
-        folder.switch("one.dll", true).expect("on");
+        folder.switch(&folder.mods()[0], true).expect("on");
         assert_eq!(files(&folder.mods_folder()), ["one.dll", "one.ini", "scripts"]);
 
         fs::create_dir_all(above.join("two/x64")).expect("a folder");
         fs::create_dir_all(above.join("two/x86")).expect("a folder");
         fs::write(above.join("two/x64/a.dll"), "").expect("a file");
         fs::write(above.join("two/x86/a.dll"), "").expect("a file");
-        assert!(folder.add(&above.join("two"), &mut never).expect_err("not clear which").contains("more than one"));
+        assert!(folder.add(&above.join("two")).expect_err("not clear which").contains("more than one"));
         fs::write(above.join("setup.exe"), "").expect("a file");
-        assert!(folder.add(&above.join("setup.exe"), &mut never).is_err());
+        assert!(folder.add(&above.join("setup.exe")).is_err());
+        fs::remove_dir_all(above).expect("deleted");
+    }
+
+    #[test]
+    fn vise_and_mods_for_it_go_where_it_looks() {
+        let folder = folder("vise");
+        let above = folder.path().parent().expect("above").to_path_buf();
+        let write = |path: &str, text: &str| {
+            let path = above.join(path);
+            fs::create_dir_all(path.parent().expect("above")).expect("a folder");
+            fs::write(path, text).expect("a file");
+        };
+        write("plugin.asi", "..vise_plugin_start..");
+        assert!(folder.add(&above.join("plugin.asi")).expect_err("no VISE yet").contains("Add VISE first"));
+
+        for part in ["vise_core.dll", "xinput1_4.dll", "vise.ini", "plugins/vise-menu.asi", "scripts/a.luau", "profiles/p.json", "Install.cmd"] {
+            write(&format!("VISE/{part}"), "1");
+        }
+        assert_eq!(folder.add(&above.join("VISE")).expect("added").mods, ["VISE"]);
+        assert_eq!(files(folder.path()), ["cnf.exe", "plugins", "profiles", "scripts", "vise.ini", "vise_core.dll", "xinput1_4.dll"]);
+        folder.add(&above.join("plugin.asi")).expect("added");
+        write("both/plugins/b.asi", "..vise_plugin_start..");
+        write("both/scripts/b.luau", "");
+        assert_eq!(folder.add(&above.join("both")).expect("added").mods.len(), 2);
+        let names = || folder.mods().into_iter().map(|one| (one.name, one.on)).collect::<Vec<_>>();
+        let expected = |vise| {
+            [("VISE", vise), ("b.asi", true), ("plugin.asi", true), ("vise-menu.asi", true), ("a.luau", true), ("b.luau", true)]
+                .map(|(name, on)| (name.to_owned(), on))
+        };
+        assert_eq!(names(), expected(true));
+        folder.switch(&folder.mods()[0], false).expect("off");
+        assert_eq!(names(), expected(false));
+        assert!(folder.path().join("xinput1_4.dll.off").is_file());
+        assert_eq!(folder.files_of(&folder.mods()[0]).len(), 2);
         fs::remove_dir_all(above).expect("deleted");
     }
 }

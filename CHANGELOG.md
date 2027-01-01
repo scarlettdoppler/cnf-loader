@@ -2,7 +2,9 @@
 
 ## 0.3.0
 
-- New: `cnf-mods.exe`, a mod manager. It installs and updates the loader, adds mods by drag and drop (`.dll`, `.asi`, folders, `.zip`), switches them on and off, removes them, and shows whether each one loaded.
+- New: `cnf-mods.exe`, a mod manager. It installs and updates the loader, adds mods by drag and drop, switches them on and off, removes them, and shows whether each one loaded.
+- VISE and the plugins made for it are supported next to `cnf.exe`. The manager installs its bundle and puts plugins and scripts for it in the right folder.
+- An `xinput1_4.dll` in `mods` gets cnf's controller calls.
 
 Download `cnf-mods.exe`. `avrt.dll` is the loader on its own, for installing it by hand.
 

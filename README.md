@@ -9,10 +9,12 @@ Mod loader for cnf, a compatibility layer for Xbox Series on Windows.
 ## Install
 
 1. Download `cnf-mods.exe` from the [releases](https://github.com/scarlettdoppler/cnf-loader/releases) and start it.
-2. Choose `cnf.exe`. This is not needed if the program is in cnf's folder.
+2. Press Change and choose `cnf.exe`. This is only needed once, and not at all if the program is in cnf's folder, next to `launch.cmd`.
 3. Press Install.
 
-Mods are added by dropping them on the window, as a file, folder or `.zip`. The box in front of a mod switches it on and off. Changes apply the next time cnf starts.
+Mods are added by dropping them on the window, as a file, folder or `.zip`. Changes apply the next time cnf starts.
+
+[VISE](https://github.com/letilav0/VISE) is added the same way, with its Windows bundle. Plugins and scripts made for it go into its `plugins` and `scripts` folders.
 
 ### Without the manager
 
@@ -39,10 +41,11 @@ Delete `avrt.dll` from the `bin` folder. cnf then uses the original in `C:\Windo
 | Mod | In cnf `ee424ca0e9` |
 | --- | --- |
 | [ViceHook](https://github.com/0x000NULL/vicehook) 0.39.0 with ViceMenu | works |
+| [VISE](https://github.com/letilav0/VISE), core 0.7.1 | starts next to `cnf.exe`, finds the game and loads its plugins. Its menu and scripts are not tested |
 | gta6_wheel 0.3.0 | finds the game and installs its hooks, not tested with a wheel |
 | [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0 | starts |
 
-`.asi` files next to `ViceHook.dll` are left to ViceHook, which loads them itself.
+`.asi` files next to `ViceHook.dll` are left to ViceHook, which loads them itself. VISE is installed next to `cnf.exe` as usual, not in `mods`.
 
 ## How it works
 
@@ -56,7 +59,7 @@ Delete `avrt.dll` from the `bin` folder. cnf then uses the original in `C:\Windo
 
 [`manager`](manager) is a separate program. It contains the loader, works with the files in cnf's folder.
 
-Mods are only loaded into `cnf.exe`. No files of cnf or the game are modified. `bin\cnf-loader` holds a link to the game's executable under the name of the DLL, or a copy if the game is on another drive. There is no network access, and the loader has no dependencies besides the Rust standard library. The manager uses `windows-sys`.
+Mods are only loaded into `cnf.exe`. No files of cnf or the game are modified. `bin\cnf-loader` holds a link to the game's executable under the name of the DLL, or a copy if the game is on another drive. There is no network access, and the loader has no dependencies besides the Rust standard library. The manager uses the `windows` crate.
 
 ## Writing mods
 
