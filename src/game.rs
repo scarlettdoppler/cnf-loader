@@ -5,6 +5,7 @@
 
 use std::arch::naked_asm;
 use std::ffi::c_void;
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -28,6 +29,7 @@ unsafe extern "system" {
     fn GetCurrentProcess() -> *mut c_void;
     fn GetLastError() -> u32;
     fn GetModuleHandleW(name: *const u16) -> usize;
+    fn GetProcAddress(module: usize, name: *const u8) -> usize;
     fn SetLastError(error: u32);
     fn VirtualProtect(address: *const c_void, size: usize, protection: u32, old: *mut u32) -> i32;
     fn VirtualQuery(address: *const c_void, out: *mut Region, size: usize) -> usize;
@@ -50,6 +52,18 @@ pub fn watch() {
         (name == b"VirtualProtect" && PROTECT.compare_exchange(0, present, Ordering::AcqRel, Ordering::Acquire).is_ok())
             .then_some(protect as *const () as usize)
     });
+}
+
+/// Gives cnf the functions of a mod that has the name of a DLL cnf imports, for those the mod has. Mods get the mod too when they ask for that DLL.
+pub fn take_imports(dll: &'static str, path: &Path) {
+    // SAFETY: a path that ends with a zero, and the program itself.
+    let (module, program) = unsafe { (GetModuleHandleW(crate::wide(path).as_ptr()), Image::at(GetModuleHandleW(std::ptr::null()))) };
+    let Some(program) = program.filter(|_| module != 0) else {
+        return;
+    };
+    // SAFETY: a loaded DLL, and the name or number of a function from an import table.
+    program.replace_imports_of(dll, |function| Some(unsafe { GetProcAddress(module, function as *const u8) }).filter(|&address| address != 0));
+    view::replaced(dll, module);
 }
 
 /// In the place of `VirtualProtect` in cnf's import table.

@@ -52,6 +52,19 @@ impl Image {
 
     /// Puts another function into the place of each function imported by name for which `with` has one. `with` gets the name and the present address.
     pub fn replace_imports(self, mut with: impl FnMut(&[u8], usize) -> Option<usize>) {
+        // SAFETY: what is no number is a name.
+        self.each_import(
+            |_, function, present| if function >> 16 == 0 { None } else { with(unsafe { CStr::from_ptr(function as *const _) }.to_bytes(), present) },
+        );
+    }
+
+    /// The same for the functions of one DLL. `with` gets what `GetProcAddress` takes for the function: its name or its number.
+    pub fn replace_imports_of(self, dll: &str, mut with: impl FnMut(usize) -> Option<usize>) {
+        self.each_import(|own, function, _| if own.eq_ignore_ascii_case(dll.as_bytes()) { with(function) } else { None });
+    }
+
+    /// Calls `with` for each imported function: the DLL's name, the function's name or number, and the present address.
+    fn each_import(self, mut with: impl FnMut(&[u8], usize, usize) -> Option<usize>) {
         let table = self.field(144) as usize;
         if table == 0 {
             return;
@@ -60,15 +73,14 @@ impl Image {
         unsafe {
             let mut descriptor = (self.base + table) as *const [u32; 5];
             while (*descriptor)[3] != 0 {
-                let [names, _, _, _, slots] = *descriptor;
+                let [names, _, _, dll, slots] = *descriptor;
+                let dll = CStr::from_ptr((self.base + dll as usize) as *const _).to_bytes();
                 let mut name = (self.base + names as usize) as *const usize;
                 let mut slot = (self.base + slots as usize) as *mut usize;
                 while names != 0 && *name != 0 {
-                    if *name >> 63 == 0 {
-                        let text = CStr::from_ptr((self.base + *name + 2) as *const _);
-                        if let Some(function) = with(text.to_bytes(), *slot) {
-                            write(slot, function);
-                        }
+                    let function = if *name >> 63 == 0 { self.base + *name + 2 } else { *name & 0xFFFF };
+                    if let Some(function) = with(dll, function, *slot) {
+                        write(slot, function);
                     }
                     name = name.add(1);
                     slot = slot.add(1);
