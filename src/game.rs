@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::gaps;
+use crate::keys;
 use crate::lock;
 use crate::memory::Region;
 use crate::pe::Image;
@@ -64,6 +65,7 @@ pub fn watch() {
     let once = |kept: &AtomicUsize, present, own| kept.compare_exchange(0, present, Ordering::AcqRel, Ordering::Acquire).ok().map(|_| own);
     program.replace_imports(|name, present| match name {
         b"VirtualProtect" => once(&PROTECT, present, protect as *const () as usize),
+        b"GetRawInputData" => once(&keys::READ, present, keys::read as *const () as usize),
         b"FlushInstructionCache" => once(&FLUSH, present, flush as *const () as usize),
         TABLE => once(&ADD_TABLE, present, add_table as *const () as usize),
         _ => None,

@@ -62,6 +62,7 @@ VISE is installed next to `cnf.exe`, not in `mods`. `.asi` files next to `ViceHo
 - [`src/view.rs`](src/view.rs) then shows the game to the mods as a loaded DLL named `larp-image-<hash>.dll`, as it is in larp and VODKA. This is done in the import tables of the mods, cnf itself is not affected.
 - [`src/gaps.rs`](src/gaps.rs) answers for the functions of the console's interfaces that cnf does not have. Called by a mod they return "not available", where cnf would end the game. cnf's own file is not changed, and the game itself still gets cnf's message. `mods.log` lists each such call.
 - [`src/lock.rs`](src/lock.rs) moves the jump cnf puts on the game's lock function behind the bytes that VISE, ViceHook and JF PC Native Controls compare. Only done when one of them is loaded.
+- [`src/keys.rs`](src/keys.rs) calls the keyboard hooks of mods for each key cnf reads. Windows does not while cnf's window is in front, because cnf reads the raw keyboard.
 - [`src/memory.rs`](src/memory.rs) speeds up `VirtualQuery` for mods. cnf keeps the game's memory in blocks of up to 1 GB, where a single call takes several milliseconds.
 
 [`manager`](manager) is a separate program. It contains the loader, works with the files in cnf's folder.

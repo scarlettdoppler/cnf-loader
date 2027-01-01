@@ -10,6 +10,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+use crate::keys;
 use crate::memory::{Region, region_of};
 use crate::pe::Image;
 
@@ -194,6 +195,14 @@ pub fn file_of(module: usize) -> Option<PathBuf> {
     (module != 0).then(|| PathBuf::from(String::from_utf16_lossy(&path[..length as usize])))
 }
 
+/// Writes a line on the mod this function is of into the log.
+pub fn note(function: usize, text: &str) {
+    let path = file_of(module_of(function)).unwrap_or_default();
+    if let (Some(home), Some(name)) = (HOME.get(), path.file_name()) {
+        crate::log(home, &format!("{}: {text}", name.to_string_lossy()));
+    }
+}
+
 /// Mods that ask for the DLL of this name get `module`.
 pub fn replaced(name: &'static str, module: usize) {
     let _ = REPLACED.set((name, module));
@@ -323,7 +332,7 @@ fn asked_for(name: &[u8]) -> Option<usize> {
         b"Module32FirstW" => first_w as *const (),
         b"Module32Next" => next_a as *const (),
         b"Module32NextW" => next_w as *const (),
-        _ => return None,
+        _ => return keys::function(name),
     };
     Some(function as usize)
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.4
+
+- **Mods that read the keyboard with a hook**, such as WorldSmith Trainer, get the keys while the game's window is in front. Before, the menu opened but could not be moved through with the keyboard. Keys the mod uses do not reach the game.
+
+### Update
+
+1. Close cnf and start the new `cnf-mods.exe`. If it does not find cnf, press Change and choose `cnf.exe`.
+2. Press Update.
+
+`avrt.dll` is only needed for installing by hand.
+
 ## 0.3.3
 
 Official versions of mods work that needed a cnf version of their own before.
