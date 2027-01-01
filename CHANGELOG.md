@@ -38,9 +38,11 @@ Mod loader and mod manager for cnf. Mods made for larp and VODKA can be used in 
 | Mod | |
 | --- | --- |
 | ViceHook 0.39.0 with ViceMenu | works |
-| VISE, core 0.7.1 | starts, finds the game and loads its plugins. Its menu and scripts are not tested |
-| gta6_wheel 0.3.0 | finds the game and installs its hooks, not tested with a wheel |
-| cnf-truekeys 1.1.0 | starts |
+| VISE 1.2.6 with its menu and scripts | works. The game froze once after changing the character's model |
+| gta6_wheel 0.3.0 | loads and finds the game, not tested with a wheel |
+| cnf-truekeys 1.1.0 | loads |
+
+Not every function of these mods is tested. VISE and ViceHook can conflict, use one of them at a time.
 
 ## 0.1.0
 

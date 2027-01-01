@@ -1,22 +1,19 @@
 # cnf-loader
 
-Mod loader for cnf, a compatibility layer for Xbox Series on Windows.
-
-`avrt.dll` goes next to `cnf.exe` and loads every `.dll` and `.asi` file from the `mods` folder beside it. `cnf-mods.exe` is a mod manager that installs it.
+Mod loader and mod manager for cnf, a compatibility layer for Xbox Series on Windows. Mods made for larp and VODKA can be used in it.
 
 ![The mod manager](docs/manager.png)
 
 ## Install
 
 1. Download `cnf-mods.exe` from the [releases](https://github.com/scarlettdoppler/cnf-loader/releases) and start it.
-2. Press Change and choose `cnf.exe`. This is only needed once, and not at all if the program is in cnf's folder, next to `launch.cmd`.
+2. Press Change and choose `cnf.exe`. Next to cnf's `launch.cmd` the program finds it by itself.
 3. Press Install.
+4. Drop mods on the window, as a `.zip`, folder or file, and start cnf.
 
-Mods are added by dropping them on the window, as a file, folder or `.zip`. Changes apply the next time cnf starts.
+[VISE](https://github.com/letilav0/VISE) is added the same way, with its Windows bundle, and so are plugins and scripts made for it.
 
-[VISE](https://github.com/letilav0/VISE) is added the same way, with its Windows bundle. Plugins and scripts made for it go into its `plugins` and `scripts` folders.
-
-### Without the manager
+### By hand
 
 1. Download `avrt.dll` from the [releases](https://github.com/scarlettdoppler/cnf-loader/releases).
 2. Put it in cnf's `bin` folder, next to `cnf.exe`. This adds a file, it does not replace one.
@@ -30,7 +27,7 @@ bin\
     example.dll
 ```
 
-Mods made for larp and VODKA go in the same folder. `bin\mods.log` lists each mod and whether it loaded. To disable a mod, rename it to `example.dll.disabled`.
+`bin\mods.log` lists each mod and whether it loaded. To disable a mod, rename it to `example.dll.disabled`.
 
 ### Uninstall
 
@@ -41,15 +38,17 @@ Delete `avrt.dll` from the `bin` folder. cnf then uses the original in `C:\Windo
 | Mod | In cnf `ee424ca0e9` |
 | --- | --- |
 | [ViceHook](https://github.com/0x000NULL/vicehook) 0.39.0 with ViceMenu | works |
-| [VISE](https://github.com/letilav0/VISE), core 0.7.1 | starts next to `cnf.exe`, finds the game and loads its plugins. Its menu and scripts are not tested |
-| gta6_wheel 0.3.0 | finds the game and installs its hooks, not tested with a wheel |
-| [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0 | starts |
+| [VISE](https://github.com/letilav0/VISE) 1.2.6 with its menu and scripts | works. The game froze once after changing the character's model |
+| gta6_wheel 0.3.0 | loads and finds the game, not tested with a wheel |
+| [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0 | loads |
 
-`.asi` files next to `ViceHook.dll` are left to ViceHook, which loads them itself. VISE is installed next to `cnf.exe` as usual, not in `mods`.
+Not every function of these mods is tested. VISE and ViceHook can conflict, use one of them at a time.
+
+VISE is installed next to `cnf.exe`, not in `mods`. `.asi` files next to `ViceHook.dll` are left to ViceHook, which loads them itself.
 
 ## How it works
 
-`cnf.exe` imports `avrt.dll`, a Windows audio library, by name. Windows searches the program's folder before the system folder, so it loads this file instead.
+`cnf.exe` imports `avrt.dll`, a Windows audio library, by name. Windows searches the program's folder before the system folder, so it loads this file instead, which loads every `.dll` and `.asi` file from the `mods` folder.
 
 - [`src/system.rs`](src/system.rs) exports the 20 functions of the Windows `avrt.dll` and forwards each call to it.
 - [`src/lib.rs`](src/lib.rs) loads the mods in alphabetical order with `LoadLibraryW`, before `cnf.exe` runs, and writes `mods.log`.
