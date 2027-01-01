@@ -92,7 +92,7 @@ These load and the game runs with them. Their functions have not been tried yet.
 | Mod | Version | |
 | --- | --- | --- |
 | [NativeFirstPerson](https://github.com/0xAuro/NativeFirstPerson) | 0.7.1 \* | Ends the game with exit code 3 |
-| [Valoria Weather](https://github.com/Biscuitfr/Valoria-Weather) | 0.4.4 | Loads, but stays off |
+| [Valoria Weather](https://github.com/Biscuitfr/Valoria-Weather) | 0.4.4 | Loads, but stays off. Use cnf-weather |
 
 \* Reported by players.
 
