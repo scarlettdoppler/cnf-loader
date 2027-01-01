@@ -324,6 +324,11 @@ impl Folder {
         for (path, place) in &parts {
             if *place == Place::Packages {
                 self.add_package(path, added)?;
+            } else if *place == Place::Beside {
+                // Its scripts belong to the plugin and are no mods.
+                let mut inside = Added::default();
+                copy(path, &self.folder_for(*place)?.join(path.file_name().unwrap_or_default()), &mut inside)?;
+                added.kept |= inside.kept;
             } else {
                 copy(path, &self.folder_for(*place)?.join(path.file_name().unwrap_or_default()), added)?;
             }
@@ -558,10 +563,26 @@ fn parts_of(folder: &Path) -> Result<Vec<(PathBuf, Place)>, String> {
                 }
             }
             (None, Some(own)) => parts.push((path.clone(), own)),
-            (None, None) => {}
+            (None, None) => match goes_with_plugin(path, &paths) {
+                Some(Place::Beside) => parts.push((path.clone(), Place::Beside)),
+                Some(place) => parts.extend(paths_in(path)?.into_iter().map(|path| (path, place))),
+                None => {}
+            },
         }
     }
     Ok(parts)
+}
+
+/// Where a folder without mods belongs in a download laid out like cnf's folder: one with the name of a plugin there is next to `cnf.exe`, where the plugin looks
+/// for it, and `scripts` can have just pictures for it.
+fn goes_with_plugin(folder: &Path, all: &[PathBuf]) -> Option<Place> {
+    let name = folder.file_name().filter(|_| folder.is_dir())?;
+    let plugins = all.iter().find(|path| named_as(path) == Some(Place::Plugins))?;
+    let is_named = |path: &PathBuf| place_of(path).is_some() && path.file_stem().is_some_and(|plugin| plugin.eq_ignore_ascii_case(name));
+    match name.eq_ignore_ascii_case(Place::Scripts.folder()) {
+        true => Some(Place::Scripts),
+        false => paths_in(plugins).ok()?.iter().any(is_named).then_some(Place::Beside),
+    }
 }
 
 /// Where files that lie together belong. None if there is no mod among them.
@@ -894,6 +915,16 @@ mod tests {
         write("next/scripts/lib/plug.luau", "1");
         folder.add(&above.join("next")).expect("added");
         assert!(folder.path().join("plugins/plug.asi").is_file() && folder.path().join("scripts/lib/plug.luau").is_file());
+        // As Leonida Exchange comes: the plugin looks for the folder with its name next to cnf.exe.
+        write("along/plugins/Market.asi", "..vise_plugin_start..");
+        write("along/Market/lib/prices.luau", "1");
+        write("along/scripts/market/icon.png", "1");
+        write("along/native/LICENSE.txt", "1");
+        assert_eq!(folder.add(&above.join("along")).expect("added").mods, ["Market.asi"]);
+        for file in ["plugins/Market.asi", "Market/lib/prices.luau", "scripts/market/icon.png"] {
+            assert!(folder.path().join(file).is_file(), "{file}");
+        }
+        assert!(!folder.path().join("native").exists());
         fs::remove_dir_all(above).expect("deleted");
     }
 

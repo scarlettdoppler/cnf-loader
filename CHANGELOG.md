@@ -5,9 +5,9 @@
 ### Works now
 
 - **[truekeys](https://github.com/FiveNine/truekeys) 0.7.1**. Its release has an `avrt.dll` for cnf, which has the same name as the loader. Drop it on the mod manager, it works as a mod as well. [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0 works with this version too.
-- Reported by players: [ExtendedShops](https://github.com/iMex6K/ExtendedShops) 1.3.5 and [Superhuman](https://github.com/pbweb-studio/superhuman-mod) 1.0.0, both with VISE. Drop the `.zip` on the mod manager.
+- Reported by players: [ExtendedShops](https://github.com/iMex6K/ExtendedShops) 1.3.5, [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange) 1.4.4 and [Superhuman](https://github.com/pbweb-studio/superhuman-mod) 1.0.0, all with VISE. Drop the `.zip` on the mod manager, for Leonida Exchange the `-manual.zip`.
 
-The [readme](https://github.com/scarlettdoppler/cnf-loader#mods) has the full list.
+The [readme](https://github.com/scarlettdoppler/cnf-loader#supported-mods) has the full list.
 
 ### Mod manager
 
@@ -16,6 +16,7 @@ The [readme](https://github.com/scarlettdoppler/cnf-loader#mods) has the full li
 - **truekeys in the loader's place:** if truekeys' `avrt.dll` is next to `cnf.exe`, Replace installs the loader and keeps truekeys as a mod.
 - **Renamed to `cnf.exe`, it no longer takes itself for cnf.** Before, it installed everything next to itself, and Start cnf opened it again.
 - **"Loaded" is only shown if the loader is installed.** Before, it stayed from the last start when another `avrt.dll` had taken its place.
+- **A folder that belongs to a VISE plugin** is added with it. Before, it was left out, and [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange) had to be copied by hand.
 - **Mods made for ViceHook** go to `bin\plugins` if VISE is installed, where VISE loads them. Before, they were put in `bin\mods` and did not load. Drop such a mod again to move it.
 
 ## 0.3.6
@@ -24,12 +25,12 @@ Mods that add textures no longer end the game, and the mod manager adds more kin
 
 ### Works now
 
-- **[Leonida Outfitters](https://github.com/SirReborn/leonida-outfitters) 2.4.1**, with VISE. It has its own installer. The [readme](https://github.com/scarlettdoppler/cnf-loader#mods-with-their-own-installer) says what to choose in it.
+- **[Leonida Outfitters](https://github.com/SirReborn/leonida-outfitters) 2.4.1**, with VISE. It has its own installer. The [readme](https://github.com/scarlettdoppler/cnf-loader#use-the-mods-own-installer) says what to choose in it.
 - **[Parq](https://github.com/bagelshootingvertigo/vise-parq) 0.4.4-alpha**, with VISE. Drop its `.zip` on the mod manager.
 - **[ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats) 0.5.0**, with VISE, starts together with ViceGarage and ViceGaragePics. Before, cnf ended with exit code 3. Buying garages and boats is not tested yet.
 - Reported by players: [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami), [Homestead](https://git.gtahub.st/seven/homestead) and [VarIable Weather Everywhere](https://github.com/Adstar123/VarIable-Weather-Everywhere).
 
-The [readme](https://github.com/scarlettdoppler/cnf-loader#mods) has the full list.
+The [readme](https://github.com/scarlettdoppler/cnf-loader#supported-mods) has the full list.
 
 ### Loader
 

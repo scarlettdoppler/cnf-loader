@@ -27,7 +27,7 @@ Tested in cnf `ee424ca0e9`. Other mods made for larp, VODKA, ViceHook or VISE ca
 | Mod | Version | |
 | --- | --- | --- |
 | [Homestead](https://git.gtahub.st/seven/homestead/releases) | 0.6.1 \* | Drop `Homestead-0.6.1.zip`, not the `-pengvin` one and not the zip of its separate installer |
-| [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls/releases) | 1.7.0-rc.2 | 1.6.0 can crash at the start. Press Space on the start screen |
+| [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls/releases) | 1.7.0-rc.2, 1.7.0-rc.3 \* | 1.6.0 can crash at the start. Press Space on the start screen |
 | [Kerosene](https://github.com/ACDevkit/Kerosene/releases) | 0.15.6-alpha | Drop the `larp.zip`, which has ViceHook in it, and turn VISE off. F7 opens the menu |
 | [VarIable Weather Everywhere](https://github.com/Adstar123/VarIable-Weather-Everywhere) | 0.2.4 \* | |
 | [ViceHook](https://github.com/0x000NULL/vicehook) with ViceMenu | 0.39.0 | Turn VISE off |
@@ -41,6 +41,7 @@ Press Install next to VISE in the mod manager. Insert opens VISE's menu.
 | --- | --- | --- |
 | [VISE](https://github.com/letilav0/VISE) | 1.2.6 | |
 | [ExtendedShops](https://github.com/iMex6K/ExtendedShops) | 1.3.5 \* | With Leonida Outfitters its NPC clothing is off |
+| [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange/releases) | 1.4.4 \* | Use the `-manual.zip`: unpack it and copy `plugins`, `LeonidaExchange` and `scripts` into cnf's `bin` folder |
 | [Parq](https://github.com/bagelshootingvertigo/vise-parq) | 0.4.4-alpha | With ViceGarage its phone messages are off |
 | [Superhuman](https://github.com/pbweb-studio/superhuman-mod) | 1.0.0 \* | |
 | [VIronMan](https://github.com/ApolloVulpez/VIronMan) | 0.3.2 | |
