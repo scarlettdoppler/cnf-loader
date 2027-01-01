@@ -11,7 +11,7 @@ Mod loader and mod manager for cnf, a compatibility layer for Xbox Series on Win
 3. Press Install.
 4. Drop mods on the window, as a `.zip`, folder or file, and start cnf.
 
-[VISE](https://github.com/letilav0/VISE) is added the same way, with its Windows bundle, and so are plugins and scripts made for it.
+Some mods are made for [VISE](https://github.com/letilav0/VISE). Press Install next to VISE for these, the manager downloads it from its GitHub releases. Its plugins and scripts are dropped on the window like other mods.
 
 ### By hand
 

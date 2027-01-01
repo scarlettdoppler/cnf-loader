@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.5
+
+The mod manager installs [VISE](https://github.com/letilav0/VISE).
+
+- **Install button for VISE:** downloads the latest version from VISE's releases on GitHub, checks it against the release's SHA-256 list and puts it next to `cnf.exe`. In the game, Insert opens its menu. The button is there as long as VISE is not installed.
+- **Mods made for VISE:** dropped before VISE is installed, they are added as soon as it is.
+- VISE Manager and VISE for other launchers are recognized, and the manager says how to get the right one. VISE for Kelvaroq was added before but did not start.
+- VISE files put into `bin\mods` by hand are switched off when VISE is installed, so it is not loaded twice.
+
+The loader itself is unchanged since 0.3.4.
+
+### Update
+
+1. Close cnf and start the new `cnf-mods.exe`. If it does not find cnf, press Change and choose `cnf.exe`.
+2. Press Update.
+
+`avrt.dll` is only needed for installing by hand.
+
 ## 0.3.4
 
 The official versions of more mods work in cnf. These are all changes since 0.3.2, including those of the pre-release 0.3.3.

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsString, c_void};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -25,21 +26,26 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use crate::look::*;
-use crate::mods::{Folder, Loader, Mod, Place, State};
+use crate::mods::{Folder, Loader, Mod, Place, Refused, State};
+use crate::vise;
 
 const EDGE: f32 = 28.0;
 const HEAD: f32 = 92.0;
-const LOADER: f32 = 50.0;
+/// A line for what the mods need: the loader, and VISE as long as it is not there.
+const NEED: f32 = 50.0;
 const ROW: f32 = 46.0;
 const FOOT: f32 = 62.0;
 /// The timers: what moves, and the note at the bottom that goes again.
 const MOVE: usize = 1;
 const FORGET: usize = 2;
+/// The message that there is something in `App::news`.
+const NEWS: u32 = WM_APP;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Change,
     Install,
+    InstallVise,
     Start,
     Add,
     Select(usize),
@@ -56,11 +62,24 @@ struct Note {
     until: Instant,
 }
 
+/// What the thread that gets VISE says.
+enum News {
+    Percent(u32),
+    /// The version that is installed now, or why none is.
+    Done(Result<String, String>),
+}
+
 struct App {
     look: Option<Look>,
     folder: Option<Folder>,
     loader: Option<Loader>,
     mods: Vec<Mod>,
+    has_vise: bool,
+    /// While VISE is downloaded: how much is there, in percent, and where the thread says more.
+    getting: Option<u32>,
+    news: Option<Receiver<News>>,
+    /// Mods that need VISE, added when it is there.
+    waiting: Vec<PathBuf>,
     /// The row with the bar: a mod, or the one after the last, which adds mods.
     chosen: usize,
     hover: Option<Action>,
@@ -84,8 +103,22 @@ fn with<T: Default>(f: impl FnOnce(&mut App) -> T) -> T {
 pub fn run(start: Option<PathBuf>) -> windows::core::Result<()> {
     let folder = [start, std::env::current_exe().ok(), remembered()].into_iter().flatten().find_map(|path| Folder::of(&path));
     let look = Some(Look::new()?);
-    let app =
-        App { look, folder, loader: None, mods: Vec::new(), chosen: 0, hover: None, spots: Vec::new(), scroll: 0.0, switches: BTreeMap::new(), note: None };
+    let app = App {
+        look,
+        folder,
+        loader: None,
+        mods: Vec::new(),
+        has_vise: false,
+        getting: None,
+        news: None,
+        waiting: Vec::new(),
+        chosen: 0,
+        hover: None,
+        spots: Vec::new(),
+        scroll: 0.0,
+        switches: BTreeMap::new(),
+        note: None,
+    };
     APP.set(Some(app));
     // SAFETY: plain use of the window functions; texts end with a zero.
     unsafe {
@@ -211,6 +244,7 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
                 DragFinish(drop);
                 add(window, &paths);
             }
+            NEWS => hear(window),
             WM_DESTROY => PostQuitMessage(0),
             _ => return DefWindowProcW(window, message, w, l),
         }
@@ -236,6 +270,7 @@ fn read(window: HWND) {
     with(|app| {
         app.loader = app.folder.as_ref().map(Folder::loader);
         app.mods = app.folder.as_ref().map(Folder::mods).unwrap_or_default();
+        app.has_vise = app.folder.as_ref().is_some_and(Folder::has_vise);
         app.chosen = app.chosen.min(app.mods.len());
         let places: Vec<(String, f32)> = app.mods.iter().map(|one| (one.name.clone(), f32::from(u8::from(one.on)))).collect();
         let old = std::mem::take(&mut app.switches);
@@ -290,7 +325,10 @@ fn act(window: HWND, action: Action) {
         if let Some(path) = choose(window, "Choose cnf.exe", "cnf.exe\0cnf.exe\0", false).pop() {
             if let Some(folder) = Folder::of(&path) {
                 remember(folder.path());
-                with(|app| app.folder = Some(folder));
+                with(|app| {
+                    app.folder = Some(folder);
+                    app.waiting.clear();
+                });
             }
             read(window);
         }
@@ -311,6 +349,7 @@ fn act(window: HWND, action: Action) {
             }
             read(window);
         }
+        Action::InstallVise => get_vise(window, folder),
         Action::Add => {
             let kinds = "Mods (*.zip, *.dll, *.asi, *.luau)\0*.zip;*.7z;*.rar;*.dll;*.asi;*.luau\0";
             add(window, &choose(window, "Add mods", kinds, true));
@@ -364,6 +403,66 @@ fn act(window: HWND, action: Action) {
     }
 }
 
+/// Downloads and installs VISE on a thread of its own.
+fn get_vise(window: HWND, folder: Folder) {
+    let (send, news) = channel();
+    let free = with(|app| {
+        let free = app.getting.is_none();
+        if free {
+            (app.getting, app.news, app.note) = (Some(0), Some(news), None);
+        }
+        free
+    });
+    if !free {
+        return;
+    }
+    redraw(window);
+    let window = window.0 as usize;
+    std::thread::spawn(move || {
+        let tell = |news| {
+            let _ = send.send(news);
+            // SAFETY: a message without a pointer; it goes nowhere if the window is gone.
+            let _ = unsafe { PostMessageW(Some(HWND(window as *mut c_void)), NEWS, WPARAM(0), LPARAM(0)) };
+        };
+        let mut last = 0;
+        let file = vise::download(|percent| {
+            if std::mem::replace(&mut last, percent) != percent {
+                tell(News::Percent(percent));
+            }
+        });
+        let installed = file.and_then(|file| match folder.add(&file.path) {
+            Ok(_) => Ok(file.version.clone()),
+            Err(Refused::Because(error)) => Err(error),
+            Err(Refused::NeedsVise) => Err("VISE's download has no VISE in it.".into()),
+        });
+        tell(News::Done(installed));
+    });
+}
+
+fn hear(window: HWND) {
+    let mut done = None;
+    with(|app| {
+        for news in app.news.iter().flat_map(Receiver::try_iter) {
+            match news {
+                News::Percent(percent) => app.getting = Some(percent),
+                News::Done(result) => done = Some(result),
+            }
+        }
+        if done.is_some() {
+            (app.getting, app.news) = (None, None);
+        }
+    });
+    match done {
+        None => redraw(window),
+        Some(Err(error)) => note(window, error, BAD),
+        Some(Ok(version)) => {
+            read(window);
+            note(window, format!("VISE {version} installed. In the game, Insert opens its menu."), GOOD);
+            add(window, &with(|app| std::mem::take(&mut app.waiting)));
+        }
+    }
+}
+
 fn add(window: HWND, paths: &[PathBuf]) {
     let Some(folder) = with(|app| app.folder.clone()) else {
         return;
@@ -375,10 +474,22 @@ fn add(window: HWND, paths: &[PathBuf]) {
                 names.extend(added.mods);
                 kept |= added.kept;
             }
-            Err(error) => failed = Some(error),
+            Err(Refused::Because(error)) => failed = Some(error),
+            Err(Refused::NeedsVise) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                failed = Some(format!("{name} needs VISE. Press Install next to VISE, and it is added as well."));
+                with(|app| app.waiting.push(path.clone()));
+            }
         }
     }
     read(window);
+    // VISE itself was among them, after mods that need it.
+    if folder.has_vise() {
+        let waiting = with(|app| std::mem::take(&mut app.waiting));
+        if !waiting.is_empty() {
+            return add(window, &waiting);
+        }
+    }
     if let Some(name) = names.first() {
         with(|app| {
             app.chosen = app.mods.iter().position(|one| one.name == *name).unwrap_or(app.chosen);
@@ -492,7 +603,18 @@ impl App {
             return;
         };
         self.draw_loader(look, width);
-        self.draw_list(look, rect(0.0, HEAD + LOADER, width, height - HEAD - LOADER - FOOT));
+        let top = if self.has_vise { HEAD + NEED } else { HEAD + 2.0 * NEED };
+        if !self.has_vise {
+            let text = match self.getting {
+                None => "Only needed by mods made for it".to_owned(),
+                Some(100) => "Installing".to_owned(),
+                Some(percent) => format!("Downloading, {percent} %"),
+            };
+            let (rgb, button) = if self.getting.is_some() { (ACCENT, None) } else { (HAIR, Some(("Install", Action::InstallVise))) };
+            self.draw_need(look, width, HEAD + NEED, (rgb, "VISE", &text), button);
+            look.fill(rect(EDGE, HEAD + NEED, EDGE.mul_add(-2.0, width), 1.0), 0.0, HAIR, 0.7);
+        }
+        self.draw_list(look, rect(0.0, top, width, height - top - FOOT));
         self.draw_foot(look, &folder, width, height);
         if let Some(note) = &self.note {
             let plate = rect(EDGE - 14.0, height - FOOT - 6.0 - ROW, (EDGE - 14.0).mul_add(-2.0, width), ROW);
@@ -524,20 +646,25 @@ impl App {
     }
 
     fn draw_loader(&mut self, look: &Look, width: f32) {
-        look.fill(rect(0.0, HEAD, width, LOADER), 0.0, PLATE, 1.0);
-        let middle = HEAD + LOADER / 2.0;
         let (rgb, name, text, button) = match &self.loader {
             Some(Loader::Ready(version)) => (GOOD, format!("Loader {version}"), "Installed", None),
             Some(Loader::Old(version)) => (WARM, format!("Loader {version}"), "There is a newer one", Some("Update")),
             Some(Loader::Other) => (WARM, "Loader".into(), "Another avrt.dll is in its place", Some("Replace")),
             _ => (BAD, "Loader".into(), "Not installed. Mods need it.", Some("Install")),
         };
+        self.draw_need(look, width, HEAD, (rgb, &name, text), button.map(|button| (button, Action::Install)));
+    }
+
+    /// A line with the dot's colour, the name and what there is to say, and a button.
+    fn draw_need(&mut self, look: &Look, width: f32, top: f32, (rgb, name, text): (u32, &str, &str), button: Option<(&str, Action)>) {
+        look.fill(rect(0.0, top, width, NEED), 0.0, PLATE, 1.0);
+        let middle = top + NEED / 2.0;
         look.dot(EDGE + 6.0, middle, 5.0, rgb);
-        look.text(&name, Font::Body, Side::Left, rect(EDGE + 26.0, HEAD, 240.0, LOADER), WHITE);
+        look.text(name, Font::Body, Side::Left, rect(EDGE + 26.0, top, 240.0, NEED), WHITE);
         let right = if button.is_some() { width - EDGE - 110.0 } else { width - EDGE };
-        look.text(text, Font::Body, Side::Right, rect(EDGE + 200.0, HEAD, right - EDGE - 200.0, LOADER), DIM);
-        if let Some(button) = button {
-            self.button(look, button, width - EDGE - 94.0, middle - 16.0, 94.0, Action::Install);
+        look.text(text, Font::Body, Side::Right, rect(EDGE + 200.0, top, right - EDGE - 200.0, NEED), DIM);
+        if let Some((button, action)) = button {
+            self.button(look, button, width - EDGE - 94.0, middle - 16.0, 94.0, action);
         }
     }
 
