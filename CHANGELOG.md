@@ -3,6 +3,7 @@
 ## 0.3.4
 
 - **Mods that read the keyboard with a hook**, such as WorldSmith Trainer, get the keys while the game's window is in front. Before, the menu opened but could not be moved through with the keyboard. Keys the mod uses do not reach the game.
+- **Manager:** a mod that comes in several forms in one package is added once. Install scripts for other launchers and text files such as readmes are left out.
 
 ### Update
 

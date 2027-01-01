@@ -24,6 +24,8 @@ const VISE_START: [&str; 2] = ["xinput1_4.dll.off", "xinput1_4.dll"];
 const VISE_PARTS: [&str; 9] = [VISE_CORE, VISE_START[1], "vise.ini", "vise-bundle.json", "plugins", "profiles", "scripts", "licenses", "mods"];
 /// A name every plugin made for VISE has in it.
 const VISE_PLUGIN: &[u8] = b"vise_plugin_";
+/// Names of Windows' DLLs under which a mod is loaded by launchers that have no folder for mods.
+const FOR_OTHERS: [&str; 6] = ["winmm.dll", "version.dll", "dinput8.dll", "dsound.dll", "winhttp.dll", "wininet.dll"];
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -195,7 +197,7 @@ impl Folder {
         } else if has_extension(path, &["zip", "7z", "rar"]) {
             self.add_folder(&Unpacked::new(path)?.0, &name, &mut added)?;
         } else if let Some(place) = place_of(path) {
-            copy(path, &self.folder_for(place, &name)?.join(path.file_name().unwrap_or_default()), &mut added)?;
+            copy(path, &as_it_is_there(self.folder_for(place, &name)?.join(path.file_name().unwrap_or_default())), &mut added)?;
         } else {
             return Err(format!("{name} is not a mod. Mods are .dll, .asi, .luau or .zip files."));
         }
@@ -228,7 +230,11 @@ impl Folder {
         for folder in &folders {
             let places: Vec<Place> = paths_in(folder)?.iter().filter_map(|path| place_of(path)).collect();
             let place = [Place::Plugins, Place::Mods].into_iter().find(|place| places.contains(place)).unwrap_or(Place::Scripts);
-            copy_content(folder, &self.folder_for(place, name)?, added)?;
+            let to = self.folder_for(place, name)?;
+            let paths = paths_in(folder)?;
+            for path in paths.iter().filter(|path| !is_left_out(path, &paths)) {
+                copy(path, &to.join(path.file_name().unwrap_or_default()), added)?;
+            }
         }
         Ok(())
     }
@@ -253,6 +259,29 @@ fn place_of(path: &Path) -> Option<Place> {
         _ if has_extension(path, &["dll", "asi"]) => Some(Place::Mods),
         _ => None,
     }
+}
+
+/// The same mod under its other ending, if that is there and this one is not: some come as `.dll` and as `.asi`, and two of them would both be loaded.
+fn as_it_is_there(file: PathBuf) -> PathBuf {
+    let is_there = |path: &Path| {
+        path.is_file() || path.with_file_name([path.file_name().unwrap_or_default(), OsStr::new(OFF)].into_iter().collect::<OsString>()).is_file()
+    };
+    let other = file.with_extension(if has_extension(&file, &["asi"]) { "dll" } else { "asi" });
+    if has_extension(&file, &["dll", "asi"]) && !is_there(&file) && is_there(&other) { other } else { file }
+}
+
+/// Whether a file that comes with a mod is not needed: what is for reading, scripts that install it for other launchers, and the mod once more, as `.asi`
+/// or under the name of a DLL of Windows for launchers that load no mods.
+fn is_left_out(path: &Path, all: &[PathBuf]) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    let is_mod = |path: &Path| path.is_file() && has_extension(path, &["dll", "asi"]);
+    let is_start = |path: &Path| path.file_name().is_some_and(|name| FOR_OTHERS.iter().any(|other| name.eq_ignore_ascii_case(other)));
+    let is_copy = |other: &Path| other.is_file() && fs::read(path).ok().is_some_and(|own| fs::read(other).is_ok_and(|file| file == own));
+    path.is_file()
+        && (has_extension(path, &["bat", "cmd", "md", "sh"])
+            || (has_extension(path, &["txt"]) && ["readme", "license", "changelog"].iter().any(|start| name.starts_with(start)))
+            || (is_start(path) && all.iter().any(|other| is_mod(other) && !is_start(other)))
+            || (has_extension(path, &["asi"]) && is_copy(&path.with_extension("dll"))))
 }
 
 /// Whether there is a program or script at the top, or in the one folder there.
@@ -476,6 +505,35 @@ mod tests {
         assert_eq!(state("a.dll.DISABLED"), expected("a.dll", false, State::Loaded));
         assert_eq!(state("a.ini"), None);
         assert_eq!(state("ü"), None);
+    }
+
+    #[test]
+    fn a_mod_that_comes_in_several_forms_is_added_once() {
+        let folder = folder("forms");
+        let package = folder.path().join("trainer");
+        fs::create_dir_all(package.join("textures")).expect("a folder");
+        let all = ["trainer.dll", "trainer.asi", "winmm.dll", "trainer.ini", "data.txt", "README.txt", "LICENSE.txt", "Install.cmd", "textures/readme.txt"];
+        for name in all {
+            fs::write(package.join(name), if name == "winmm.dll" { "proxy" } else { "mod" }).expect("a file");
+        }
+        assert_eq!(folder.add(&package).expect("added").mods, ["trainer.dll"]);
+        assert_eq!(files(&folder.mods_folder()), ["data.txt", "textures", "trainer.dll", "trainer.ini"]);
+        // The other form on its own later is an update of the one that is there.
+        fs::write(package.join("trainer.asi"), "newer").expect("a file");
+        folder.add(&package.join("trainer.asi")).expect("added");
+        assert_eq!(files(&folder.mods_folder()), ["data.txt", "textures", "trainer.dll", "trainer.ini"]);
+        assert_eq!(fs::read(folder.mods_folder().join("trainer.dll")).expect("the mod"), b"newer");
+        // Two files with different content are two parts of a mod, and a DLL with such a name alone is the mod.
+        let parts = folder.path().join("parts");
+        fs::create_dir_all(&parts).expect("a folder");
+        fs::write(parts.join("car.dll"), "one").expect("a file");
+        fs::write(parts.join("car.asi"), "other").expect("a file");
+        assert_eq!(folder.add(&parts).expect("added").mods.len(), 2);
+        let alone = folder.path().join("alone");
+        fs::create_dir_all(&alone).expect("a folder");
+        fs::write(alone.join("version.dll"), "mod").expect("a file");
+        assert_eq!(folder.add(&alone).expect("added").mods, ["version.dll"]);
+        let _ = fs::remove_dir_all(folder.path());
     }
 
     #[test]
