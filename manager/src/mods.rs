@@ -128,7 +128,7 @@ impl Folder {
     /// From a folder or a file in it: `cnf.exe` is there, or in `bin` below.
     pub fn of(path: &Path) -> Option<Self> {
         let folders = [Some(path), path.parent()].into_iter().flatten();
-        folders.flat_map(|folder| [folder.to_path_buf(), folder.join("bin")]).find(|folder| folder.join(PROGRAM).is_file()).map(Self)
+        folders.flat_map(|folder| [folder.to_path_buf(), folder.join("bin")]).find(|folder| is_cnf(&folder.join(PROGRAM))).map(Self)
     }
 
     pub fn path(&self) -> &Path {
@@ -385,6 +385,11 @@ fn is_vises_manager(path: &Path) -> bool {
 
 fn has_in_it(path: &Path, text: &[u8]) -> bool {
     fs::read(path).is_ok_and(|file| file.windows(text.len()).any(|bytes| bytes == text))
+}
+
+/// Not this program, which has the loader in it and may have been given that name.
+fn is_cnf(path: &Path) -> bool {
+    path.is_file() && !fs::read(path).is_ok_and(|file| version_in(&file).is_some())
 }
 
 fn is_truekeys(path: &Path) -> bool {
@@ -700,6 +705,12 @@ mod tests {
             assert_eq!(Folder::of(&path).expect("found").path(), bin);
         }
         assert!(Folder::of(&bin.join("nothing/here")).is_none());
+        // The mod manager itself, renamed.
+        let own = bin.with_file_name("cnf.exe");
+        fs::write(&own, format!("..cnf-loader {}\n..", env!("CARGO_PKG_VERSION"))).expect("a file");
+        assert_eq!(Folder::of(&own).expect("found").path(), bin);
+        fs::remove_file(bin.join("cnf.exe")).expect("deleted");
+        assert!(Folder::of(&own).is_none());
         fs::remove_dir_all(bin.parent().expect("above")).expect("deleted");
     }
 

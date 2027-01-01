@@ -14,6 +14,7 @@ The [readme](https://github.com/scarlettdoppler/cnf-loader#mods) has the full li
 - **Updates itself:** when it opens, it looks for a new release on GitHub, downloads it, checks it and starts again. "Check for updates" at the top right does it by hand. This version still has to be downloaded by hand.
 - **Updates the loader** by itself if an older one is installed and cnf is closed.
 - **truekeys in the loader's place:** if truekeys' `avrt.dll` is next to `cnf.exe`, Replace installs the loader and keeps truekeys as a mod.
+- **Renamed to `cnf.exe`, it no longer takes itself for cnf.** Before, it installed everything next to itself, and Start cnf opened it again.
 - **"Loaded" is only shown if the loader is installed.** Before, it stayed from the last start when another `avrt.dll` had taken its place.
 - **Mods made for ViceHook** go to `bin\plugins` if VISE is installed, where VISE loads them. Before, they were put in `bin\mods` and did not load. Drop such a mod again to move it.
 
