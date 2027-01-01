@@ -1,0 +1,29 @@
+[package]
+name = "cnf-loader"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "GPL-3.0-or-later"
+description = "Mod loader for cnf"
+repository = "https://github.com/scarlettdoppler/cnf-loader"
+publish = false
+
+# The DLL has to be called avrt.dll: that is the name cnf.exe loads.
+[lib]
+name = "avrt"
+crate-type = ["cdylib"]
+doc = false
+
+# Used by tests/load.rs: a program that imports avrt.dll by name, as cnf.exe does, and a mod for it to load.
+[[example]]
+name = "host"
+
+[[example]]
+name = "sample_mod"
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

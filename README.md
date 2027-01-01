@@ -1,0 +1,62 @@
+# cnf-loader
+
+Mod loader for cnf, a compatibility layer for Xbox Series on Windows.
+
+`avrt.dll` goes next to `cnf.exe` and loads every `.dll` and `.asi` file from the `mods` folder beside it.
+
+## Install
+
+1. Download `avrt.dll` from the [releases](https://github.com/scarlettdoppler/cnf-loader/releases).
+2. Put it in cnf's `bin` folder, next to `cnf.exe`. This adds a file, it does not replace one.
+3. Create a `mods` folder there and put mods in it.
+
+```
+bin\
+  cnf.exe
+  avrt.dll
+  mods\
+    example.dll
+```
+
+`bin\mods.log` lists each mod and whether it loaded. To disable a mod, rename it to `example.dll.disabled`.
+
+To uninstall, delete `avrt.dll` from the `bin` folder. cnf then uses the original in `C:\Windows\System32` again, which is never changed.
+
+## How it works
+
+`cnf.exe` imports `avrt.dll`, a Windows audio library, by name. Windows searches the program's folder before the system folder, so it loads this file instead.
+
+- [`src/system.rs`](src/system.rs) exports the 20 functions of the Windows `avrt.dll` and forwards each call to it.
+- [`src/lib.rs`](src/lib.rs) loads the mods in alphabetical order with `LoadLibraryW`, before `cnf.exe` runs, and writes `mods.log`.
+
+Mods are only loaded into `cnf.exe`. No files are modified, there is no network access, and there are no dependencies besides the Rust standard library.
+
+## Writing mods
+
+Measured on cnf `ee424ca0e9`:
+
+- The title is mapped at `0x140000000` as private memory. It is not in the module list, and no DLL load notification is sent for it.
+- `DllMain` runs before the title is mapped, and under the loader lock.
+- The title's TLS index is 0.
+- cnf patches 3,816 places in the title's code.
+
+Mods that look for the title as a loaded module do not find it. [`examples/sample_mod.rs`](examples/sample_mod.rs) is a minimal mod.
+
+## Build
+
+Requires [Rust](https://rustup.rs) and the Visual Studio C++ build tools.
+
+```
+cargo build --release
+cargo test --release
+```
+
+The output is `target\release\avrt.dll`. The tests load a sample mod into a stand-in `cnf.exe`.
+
+## Verify
+
+Releases are built by [GitHub Actions](.github/workflows/release.yml) from the source in this repository.
+
+```
+gh attestation verify avrt.dll -R scarlettdoppler/cnf-loader
+```
