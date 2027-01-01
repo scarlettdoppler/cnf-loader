@@ -94,7 +94,9 @@ pub fn save(folder: &Folder, mods: &[Mod]) -> Result<PathBuf, String> {
             }
         }
         let _ = fs::remove_file(&to);
-        let done = Command::new("tar").creation_flags(CREATE_NO_WINDOW).args(["-a", "-c", "-f"]).arg(&to).arg("-C").arg(&parts).arg(".").status()?;
+        // Each by its name: Windows shows a `.zip` file made of `.` as empty.
+        let names = fs::read_dir(&parts)?.map(|part| part.map(|part| part.file_name())).collect::<Result<Vec<_>, _>>()?;
+        let done = Command::new("tar").creation_flags(CREATE_NO_WINDOW).args(["-a", "-c", "-f"]).arg(&to).arg("-C").arg(&parts).args(names).status()?;
         if done.success() { Ok(()) } else { Err(std::io::Error::other("the files could not be packed")) }
     })();
     let _ = fs::remove_dir_all(&parts);
@@ -221,7 +223,7 @@ mod tests {
         let list = Command::new("tar").arg("-tf").arg(&file).output().unwrap().stdout;
         let list = String::from_utf8_lossy(&list);
         for name in ["report.txt", "mods.log", "cnf/cnf-1.log", "mods/some.log"] {
-            assert!(list.contains(name), "{name} in {list}");
+            assert!(list.lines().any(|line| line == name), "{name} in {list}");
         }
         fs::remove_dir_all(&path).unwrap();
     }

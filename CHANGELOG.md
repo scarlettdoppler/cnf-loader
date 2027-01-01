@@ -16,6 +16,7 @@ The [readme](https://github.com/scarlettdoppler/cnf-loader#supported-mods) has t
 - **truekeys in the loader's place:** if truekeys' `avrt.dll` is next to `cnf.exe`, Replace installs the loader and keeps truekeys as a mod.
 - **Renamed to `cnf.exe`, it no longer takes itself for cnf.** Before, it installed everything next to itself, and Start cnf opened it again.
 - **"Loaded" is only shown if the loader is installed.** Before, it stayed from the last start when another `avrt.dll` had taken its place.
+- **The report's `.zip` opens in Windows.** Before, Windows showed it as empty, only programs like 7-Zip showed what is in it.
 - **A folder that belongs to a VISE plugin** is added with it. Before, it was left out, and [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange) had to be copied by hand.
 - **Mods made for ViceHook** go to `bin\plugins` if VISE is installed, where VISE loads them. Before, they were put in `bin\mods` and did not load. Drop such a mod again to move it.
 
