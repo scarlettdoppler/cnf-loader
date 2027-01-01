@@ -26,6 +26,7 @@ Tested in cnf `ee424ca0e9`. Other mods made for larp, VODKA, ViceHook or VISE ca
 
 | Mod | Version | |
 | --- | --- | --- |
+| [cnf-weather](https://github.com/scarlettdoppler/cnf-weather/releases) | 0.9.6-cnf.1 | Weather, seasons and snow. Needs VISE or ViceHook. F12 opens the menu, snow is off at first |
 | FairRaces | 0.4.1 \* | |
 | [Homestead](https://git.gtahub.st/seven/homestead/releases) | 0.6.1 \* | Drop `Homestead-0.6.1.zip`, not the `-pengvin` one and not the zip of its separate installer |
 | [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls/releases) | 1.7.0-rc.2, 1.7.0-rc.3 \* | 1.6.0 can crash at the start. Press Space on the start screen |
@@ -48,7 +49,7 @@ Press Install next to VISE in the mod manager. Insert opens VISE's menu.
 | [Extended Trunk Outfits](https://github.com/Vausito/extended-trunk-outfits/releases) | 1.1.2 \* | |
 | [ExtendedShops](https://github.com/iMex6K/ExtendedShops) | 1.3.5 \* | With Leonida Outfitters its NPC clothing is off |
 | [Hair Control](https://github.com/Vausito/hair-control/releases) | 1.0.0 \* | |
-| [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange/releases) | 1.4.4 \* | Use the `-manual.zip`: unpack it and copy `plugins`, `LeonidaExchange` and `scripts` into cnf's `bin` folder |
+| [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange/releases) | 1.4.4 \* | Drop the `-manual.zip` |
 | [Mirror Styles](https://github.com/Vausito/mirror-styles/releases) | 1.0.3 \* | |
 | [Parq](https://github.com/bagelshootingvertigo/vise-parq) | 0.4.4-alpha | With ViceGarage its phone messages are off |
 | [Persistent Makeup](https://github.com/Vausito/persistent-makeup/releases) | 1.0.0 \* | |
@@ -80,6 +81,7 @@ These load and the game runs with them. Their functions have not been tried yet.
 
 | Mod | Version | |
 | --- | --- | --- |
+| [cnf-interiors](https://github.com/scarlettdoppler/cnf-interiors/releases) | 0.7.1-cnf.1 | Buildings you can enter. Needs VISE or ViceHook. Three buildings tried, cnf crashed in two of six runs |
 | [ViceGarage](https://github.com/vicegarage/vicegarage) | 0.6.1 | Needs VISE |
 | [ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats) | 0.5.0 | Needs VISE |
 | [ViceGaragePics](https://github.com/vicegarage/ViceGaragePics) | 0.4.1 | Needs VISE |

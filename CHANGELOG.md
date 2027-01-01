@@ -2,9 +2,13 @@
 
 ## 0.3.7
 
+The mod manager updates itself, its report opens in Windows, and more mods work.
+
 ### Works now
 
 - **[truekeys](https://github.com/FiveNine/truekeys) 0.7.1**. Its release has an `avrt.dll` for cnf, which has the same name as the loader. Drop it on the mod manager, it works as a mod as well. [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0 works with this version too.
+- **[cnf-weather](https://github.com/scarlettdoppler/cnf-weather)**, a fork of Dynamic Weather & Seasons for cnf: weather, seasons, snow and tire tracks.
+- **[cnf-interiors](https://github.com/scarlettdoppler/cnf-interiors)**, a fork of VI Interiors for cnf: buildings you can enter. Not fully tested. The loader loads it before ViceHook does, which is too late for it.
 - Reported by players: [ExtendedShops](https://github.com/iMex6K/ExtendedShops) 1.3.5, [Leonida Exchange](https://github.com/Geovannisz/leonida-exchange) 1.4.4 and [Superhuman](https://github.com/pbweb-studio/superhuman-mod) 1.0.0, all with VISE. Drop the `.zip` on the mod manager, for Leonida Exchange the `-manual.zip`. Also [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls) 1.7.0-rc.3.
 - Also reported: [Barber Unlocked](https://github.com/berkeflz-real/barber-unlocked), [BikeOutfitTrunk](https://github.com/Tainkan/BikeTrunkOutfits), [Extended Trunk Outfits](https://github.com/Vausito/extended-trunk-outfits), FairRaces, [Hair Control](https://github.com/Vausito/hair-control), [Mirror Styles](https://github.com/Vausito/mirror-styles), [Persistent Makeup](https://github.com/Vausito/persistent-makeup), [vicerpf mod loader](https://github.com/0x000NULL/vicerpf-modloader) and [x3GPS](https://github.com/Alexr03/x3GPS).
 
