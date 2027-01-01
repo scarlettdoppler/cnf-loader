@@ -2,11 +2,11 @@
 
 ## 0.3.3
 
-Mods can call functions of the console that cnf does not have. They get "not available" back. Before, cnf closed the game.
+Official versions of mods work that needed a cnf version of their own before.
 
-- Each such call is listed in `mods.log`, with the mod and the function.
-- Seen with the official JF PC Native Controls 1.6.0 and a controller, which closed the game before. Without a controller that version still crashes, which is an error of its own.
-- VISE 1.2.6 calls such a function at a save, for mods that keep data in saves. That is not tested yet.
+- **VISE 1.2.6:** phone apps, HUD and the other functions it turned off in cnf work. A save no longer closes the game with mods that keep data in saves. ViceGarage needs both, it is not tested itself.
+- **JF PC Native Controls:** the official 1.7.0-rc.2 starts and sets up its controls, seen with a controller connected. Starting without one and turning the camera with the mouse are not tested yet. 1.6.0 still crashes without a controller, which is an error of its own.
+- **All mods:** a mod that calls a console function cnf does not have gets "not available" back. Before, cnf closed the game. `mods.log` lists each such call.
 
 ### Update
 

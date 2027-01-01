@@ -46,6 +46,44 @@ unsafe fn call(set: Set, revert: Revert) -> (bool, bool) {
     }
 }
 
+const LOCK: usize = 0x4B40;
+const LOCK_BEGIN: [u8; 18] = [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0x69, 0x1C, 0x48, 0x8B, 0x19];
+
+/// The program's own lock.
+unsafe extern "system" fn own_lock(lock: *mut u32) -> usize {
+    // SAFETY: the record the caller gives.
+    unsafe { lock.write(4711) };
+    99
+}
+
+/// Calls `function` with known numbers in the registers it has to keep: whether they are the same after it, and what it returns.
+unsafe fn registers_around(function: usize, lock: *mut u32) -> (bool, usize) {
+    let (mut wrong, answer): (usize, usize);
+    // SAFETY: a function that takes one address, called with room for its arguments on a stack aligned for it. All registers used are put back.
+    unsafe {
+        std::arch::asm!(
+            "push rbx", "push rbp", "push rsi", "push rdi", "push r14", "push r15",
+            "mov r13, rsp",
+            "and rsp, -16",
+            "sub rsp, 0x40",
+            "mov ebx, 1", "mov ebp, 2", "mov esi, 3", "mov edi, 4", "mov r14d, 5", "mov r15d, 6",
+            "mov r12, rsp",
+            "call rax",
+            "sub r12, rsp",
+            "sub rbx, 1", "sub rbp, 2", "sub rsi, 3", "sub rdi, 4", "sub r14, 5", "sub r15, 6",
+            "or r12, rbx", "or r12, rbp", "or r12, rsi", "or r12, rdi", "or r12, r14", "or r12, r15",
+            "mov rsp, r13",
+            "pop r15", "pop r14", "pop rdi", "pop rsi", "pop rbp", "pop rbx",
+            inout("rax") function => answer,
+            in("rcx") lock,
+            out("r12") wrong,
+            out("r13") _,
+            clobber_abi("system"),
+        );
+    }
+    (wrong == 0, answer)
+}
+
 /// Maps an image with nothing in it but an entry point that returns the sum of its four arguments, and starts it.
 fn game() {
     const BASE: usize = 0x1_4000_0000;
@@ -65,6 +103,11 @@ fn game() {
         put(0x80 + 40, &(ENTRY as u32).to_le_bytes());
         put(0x80 + 80, &(SIZE as u32).to_le_bytes());
         put(ENTRY, &CODE);
+        // The beginning of the game's lock, and the jump cnf puts on it: to one beside the image, here inside, and from there into the program.
+        put(LOCK, &[0xE9, 0xBB, 0, 0, 0]);
+        put(LOCK + 5, &LOCK_BEGIN[5..]);
+        put(LOCK + 0xC0, &[0xFF, 0x25, 0, 0, 0, 0]);
+        put(LOCK + 0xC6, &(own_lock as *const () as usize).to_le_bytes());
         let mut old = 0;
         assert!(VirtualProtect((BASE + ENTRY) as *const c_void, 0x10000, 0x20, &mut old) != 0);
         let (functions, mut table) = (Box::leak(Box::new([ENTRY as u32, ENTRY as u32 + 12, 0])), std::ptr::null_mut());
@@ -75,6 +118,12 @@ fn game() {
         let (mut modules, mut needed) = (vec![0usize; 1024], 0);
         assert!(K32EnumProcessModules(GetCurrentProcess(), modules.as_mut_ptr(), 8 * 1024, &mut needed) != 0);
         println!("the program sees it: {}", modules.contains(&BASE));
+        if std::env::current_exe().is_ok_and(|path| path.with_file_name("mods").join("native_input.dll").exists()) {
+            println!("the lock begins as the game's: {}", *((BASE + LOCK) as *const [u8; 18]) == LOCK_BEGIN);
+            let mut lock = [7u32; 16];
+            let (kept, ended) = registers_around(BASE + LOCK, lock.as_mut_ptr());
+            println!("the lock is the program's: {}, registers kept: {kept}, answer: {ended}", lock[0] == 4711);
+        }
     }
 }
 

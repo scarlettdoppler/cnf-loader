@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::gaps;
+use crate::lock;
 use crate::memory::Region;
 use crate::pe::Image;
 use crate::view;
@@ -22,7 +23,9 @@ const MEM_COMMIT: u32 = 0x1000;
 const PAGE_EXECUTE_READWRITE: u32 = 0x40;
 const EXECUTABLE: u32 = 0xF0;
 const NOT_READABLE: u32 = 0x101;
-const JUMP: usize = 14;
+pub const JUMP: usize = 14;
+/// The mods that compare the beginning of the game's lock ([`lock`]). For others cnf's own way is kept, which is a little shorter.
+const CHECK_LOCK: [&str; 4] = ["vise_core.dll", "vicehook.dll", "native_input.dll", "native_input.asi"];
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -38,9 +41,12 @@ unsafe extern "system" {
 
 type AddTable = unsafe extern "system" fn(*mut *mut c_void, *const c_void, u32, u32, usize, usize) -> u32;
 type Protect = unsafe extern "system" fn(*const c_void, usize, u32, *mut u32) -> i32;
+type Flush = unsafe extern "system" fn(*mut c_void, *const c_void, usize) -> i32;
 
 /// What was in the place of [`protect`]: Windows' function, or that of a mod.
 static PROTECT: AtomicUsize = AtomicUsize::new(0);
+/// The same for [`flush`].
+static FLUSH: AtomicUsize = AtomicUsize::new(0);
 /// The same for [`add_table`]. 0 if cnf does not import it.
 static ADD_TABLE: AtomicUsize = AtomicUsize::new(0);
 static TABLE_ADDED: AtomicBool = AtomicBool::new(false);
@@ -58,6 +64,7 @@ pub fn watch() {
     let once = |kept: &AtomicUsize, present, own| kept.compare_exchange(0, present, Ordering::AcqRel, Ordering::Acquire).ok().map(|_| own);
     program.replace_imports(|name, present| match name {
         b"VirtualProtect" => once(&PROTECT, present, protect as *const () as usize),
+        b"FlushInstructionCache" => once(&FLUSH, present, flush as *const () as usize),
         TABLE => once(&ADD_TABLE, present, add_table as *const () as usize),
         _ => None,
     });
@@ -162,6 +169,16 @@ unsafe extern "system" fn protect(address: *const c_void, size: usize, protectio
     done
 }
 
+/// In the place of `FlushInstructionCache`, which cnf calls each time it has written code. VISE looks at the game's lock as soon as the game is there,
+/// before its entry point is reached.
+unsafe extern "system" fn flush(process: *mut c_void, address: *const c_void, size: usize) -> i32 {
+    if (address as usize..(address as usize).saturating_add(size)).contains(&(BASE + lock::AT)) {
+        move_lock();
+    }
+    // SAFETY: the function that was there, with the caller's arguments.
+    unsafe { std::mem::transmute::<usize, Flush>(FLUSH.load(Ordering::Acquire))(process, address, size) }
+}
+
 /// Whether cnf has called [`add_table`] for the game, or never does.
 fn has_table() -> bool {
     TABLE_ADDED.load(Ordering::Acquire) || ADD_TABLE.load(Ordering::Acquire) == 0
@@ -190,23 +207,48 @@ fn wait_at_entry() {
     if WAITING.swap(true, Ordering::AcqRel) {
         return;
     }
-    let mut jump = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    jump[6..].copy_from_slice(&(at_entry as *const () as usize).to_le_bytes());
     // SAFETY: the code at the entry point, which nothing runs yet.
     unsafe {
         *ENTRY.lock().unwrap_or_else(|e| e.into_inner()) = (entry, (entry as *const [u8; JUMP]).read_unaligned());
-        write_code(entry, jump);
+        write_code(entry, jump_to(at_entry as *const () as usize));
     }
 }
 
-unsafe fn write_code(at: usize, code: [u8; JUMP]) {
+/// Moves cnf's jump on the game's lock, if it is there and a mod looks at it.
+fn move_lock() {
+    // SAFETY: plain calls, and the code of the game, which does not run before its entry point is reached. cnf may look at the error of its own call.
+    unsafe {
+        let error = GetLastError();
+        if protection_of(BASE + lock::AT).is_some() && CHECK_LOCK.iter().any(|name| is_loaded(name)) {
+            lock::move_jump(BASE);
+        }
+        SetLastError(error);
+    }
+}
+
+fn is_loaded(name: &str) -> bool {
+    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    // SAFETY: a name that ends with a zero.
+    unsafe { GetModuleHandleW(name.as_ptr()) != 0 }
+}
+
+/// A jump to any address.
+pub fn jump_to(function: usize) -> [u8; JUMP] {
+    let mut jump = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    jump[6..].copy_from_slice(&function.to_le_bytes());
+    jump
+}
+
+/// # Safety
+/// Code that nothing runs while it is written.
+pub unsafe fn write_code<const SIZE: usize>(at: usize, code: [u8; SIZE]) {
     let (address, mut old) = (at as *mut c_void, 0);
     // SAFETY: as promised by the caller, and made writable first.
     unsafe {
-        if VirtualProtect(address, JUMP, PAGE_EXECUTE_READWRITE, &mut old) != 0 {
-            address.cast::<[u8; JUMP]>().write_unaligned(code);
-            VirtualProtect(address, JUMP, old, &mut old);
-            FlushInstructionCache(GetCurrentProcess(), address, JUMP);
+        if VirtualProtect(address, SIZE, PAGE_EXECUTE_READWRITE, &mut old) != 0 {
+            address.cast::<[u8; SIZE]>().write_unaligned(code);
+            VirtualProtect(address, SIZE, old, &mut old);
+            FlushInstructionCache(GetCurrentProcess(), address, SIZE);
         }
     }
 }
@@ -238,6 +280,7 @@ extern "system" fn reached() -> usize {
         // SAFETY: the game lies there, and its entry point has not run yet.
         unsafe {
             write_code(entry, code);
+            move_lock();
             if let Some(game) = Image::at(BASE) {
                 view::show(BASE, game);
             }

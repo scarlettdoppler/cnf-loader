@@ -38,11 +38,11 @@ Delete `avrt.dll` from the `bin` folder. cnf then uses the original in `C:\Windo
 | Mod | In cnf `ee424ca0e9` |
 | --- | --- |
 | [ViceHook](https://github.com/0x000NULL/vicehook) 0.39.0 with ViceMenu | works |
-| [VISE](https://github.com/letilav0/VISE) 1.2.6 with its menu and scripts | menu and scripts work. Phone apps do not, and a save can close the game with mods that keep data in saves, until [VISE #782](https://github.com/letilav0/VISE/pull/782) is released. The game froze once after changing the character's model |
+| [VISE](https://github.com/letilav0/VISE) 1.2.6 with its menu and scripts | works. The game froze once after changing the character's model |
 | [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos) 2.3 | works |
 | [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami) 1.3 | same loader as Real Car Logos, not tested with its own files |
-| [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls) 1.6.0 | does not work. [CFinley's test build](https://git.gtahub.st/CFinley/jf-pc-native-controls/releases/tag/v1.6.0-merged.2) has cnf support: its cnf code starts with a controller, the build itself and its keys are not tested |
-| [ViceGarage](https://github.com/vicegarage/vicegarage) 0.6.1 | needs VISE, does not work until [VISE #782](https://github.com/letilav0/VISE/pull/782) is released |
+| [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls) 1.7.0-rc.2 | starts and sets up its controls with a controller connected. Without one, and turning the camera with the mouse, is not tested. 1.6.0 crashes without a controller. [CFinley's build](https://git.gtahub.st/CFinley/jf-pc-native-controls/releases/tag/v1.6.0-merged.2) was made for cnf |
+| [ViceGarage](https://github.com/vicegarage/vicegarage) 0.6.1 | needs VISE, not tested |
 | gta6_wheel 0.3.0 | loads and finds the game, not tested with a wheel |
 | [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0 | loads |
 
@@ -61,6 +61,7 @@ VISE is installed next to `cnf.exe`, not in `mods`. `.asi` files next to `ViceHo
 - [`src/game.rs`](src/game.rs) gives cnf the functions of other DLLs that mods have replaced, and waits until cnf has mapped the game and its entry point is reached.
 - [`src/view.rs`](src/view.rs) then shows the game to the mods as a loaded DLL named `larp-image-<hash>.dll`, as it is in larp and VODKA. This is done in the import tables of the mods, cnf itself is not affected.
 - [`src/gaps.rs`](src/gaps.rs) answers for the functions of the console's interfaces that cnf does not have. Called by a mod they return "not available", where cnf would end the game. cnf's own file is not changed, and the game itself still gets cnf's message. `mods.log` lists each such call.
+- [`src/lock.rs`](src/lock.rs) moves the jump cnf puts on the game's lock function behind the bytes that VISE, ViceHook and JF PC Native Controls compare. Only done when one of them is loaded.
 - [`src/memory.rs`](src/memory.rs) speeds up `VirtualQuery` for mods. cnf keeps the game's memory in blocks of up to 1 GB, where a single call takes several milliseconds.
 
 [`manager`](manager) is a separate program. It contains the loader, works with the files in cnf's folder.

@@ -128,6 +128,15 @@ fn a_function_cnf_does_not_have_does_not_end_it_for_a_mod() {
     assert!(log.contains("\nasks.dll: called function 26 of XGameSave interface, which cnf does not have\n"), "{log}");
 }
 
+/// For a mod that compares the beginning of the game's lock it is the game's again, and the lock is still cnf's.
+#[test]
+fn the_lock_begins_as_the_games() {
+    let dir = folder("lock", "cnf.exe");
+    std::fs::copy(built().join("examples/sample_mod.dll"), dir.join("mods/native_input.dll")).expect("a file");
+    let found = "the lock begins as the game's: true\nthe lock is the program's: true, registers kept: true, answer: 99\n";
+    assert_eq!(run(&dir, "cnf.exe"), format!("mod first: true\nsame answers: true\npads from a mod: false\n{GAME}{found}"));
+}
+
 /// A mod that was made for cnf finds the game by itself and is not told of it. The others are.
 #[test]
 fn a_mod_that_knows_cnf_is_left_to_itself() {

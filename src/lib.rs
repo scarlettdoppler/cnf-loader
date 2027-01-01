@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 mod game;
 mod gaps;
+mod lock;
 mod memory;
 mod pe;
 mod system;
