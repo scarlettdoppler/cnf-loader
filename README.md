@@ -26,6 +26,10 @@ Close cnf and drop the mod on the window, as it was downloaded: a `.zip`, a fold
 - **Switch off or remove:** with the switch next to the mod, or Del. Del moves the mod to the recycle bin. Models and textures it added to `bin\mods` stay.
 - **Mod does not load:** the reason is shown next to it. Report puts all logs into one `.zip` file to send to the mod's author.
 
+### Updates
+
+The mod manager looks for a new release on GitHub when it opens, checks the download against the release's SHA-256 list, replaces itself and starts again. If an older loader is installed, it is updated as soon as cnf is closed. "Check for updates" at the top right does the same by hand.
+
 ### Mods for VISE
 
 Some mods are made for [VISE](https://github.com/letilav0/VISE). Press Install next to VISE for these. The manager downloads it from its GitHub releases and puts it next to `cnf.exe`. If a mod for VISE is dropped first, it is added as soon as VISE is installed.
@@ -82,6 +86,7 @@ Tested in cnf `ee424ca0e9`. Other mods made for larp, VODKA, ViceHook or VISE ca
 | [VarIable Weather Everywhere](https://github.com/Adstar123/VarIable-Weather-Everywhere) | 0.2.4 | | Reported by a player |
 | [ExtendedShops](https://github.com/iMex6K/ExtendedShops) | 1.3.5 | VISE | Reported by a player. With Leonida Outfitters its NPC clothing is off |
 | [Superhuman](https://github.com/pbweb-studio/superhuman-mod) | 1.0.0 | VISE | Reported by a player |
+| [truekeys](https://github.com/FiveNine/truekeys) | 0.7.1 | | Install it in the game's folder, then drop the `avrt.dll` of its release on the mod manager, or use [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0. Tested with the keyboard, not with the mouse |
 
 ### Loading, not fully tested
 
@@ -93,7 +98,6 @@ These load and the game runs with them. Their functions have not been tried yet.
 | [ViceGarage](https://github.com/vicegarage/vicegarage) | 0.6.1 | VISE | |
 | [ViceGaragePics](https://github.com/vicegarage/ViceGaragePics) | 0.4.1 | VISE | |
 | [ViceGarageBoats](https://github.com/vicegarage/ViceGarageBoats) | 0.5.0 | VISE | |
-| [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) | 1.1.0 | | |
 | gta6_wheel | 0.3.0 | | Not tested with a wheel |
 
 ### Not working
@@ -124,7 +128,7 @@ Mods that replace textures or models can need an empty texture cache, in the Sys
 
 [`manager`](manager) is a separate program. It contains the loader, works with the files in cnf's folder.
 
-Mods are only loaded into `cnf.exe`. No files of cnf or the game are modified. `bin\cnf-loader` holds a link to the game's executable under the name of the DLL, or a copy if the game is on another drive. There is no network access, and the loader has no dependencies besides the Rust standard library. The manager uses the `windows` crate.
+Mods are only loaded into `cnf.exe`. No files of cnf or the game are modified. `bin\cnf-loader` holds a link to the game's executable under the name of the DLL, or a copy if the game is on another drive. The loader has no network access and no dependencies besides the Rust standard library. The manager connects to GitHub to look for updates and to download VISE. It uses the `windows` crate.
 
 ## Writing mods
 

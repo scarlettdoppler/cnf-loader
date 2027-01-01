@@ -350,8 +350,9 @@ fn act(window: HWND, action: Action) {
     match action {
         Action::Change => {}
         Action::Install => {
-            let other = folder.loader() == Loader::Other;
+            let (other, truekeys) = (folder.loader() == Loader::Other, folder.has_truekeys_beside());
             match folder.install_loader() {
+                Ok(()) if truekeys => note(window, "Loader installed. truekeys is now one of the mods.".into(), GOOD),
                 Ok(()) if other => note(window, "Loader installed. The avrt.dll that was there is now avrt.dll.old.".into(), GOOD),
                 Ok(()) => note(window, "Loader installed.".into(), GOOD),
                 Err(error) => note(window, error, BAD),

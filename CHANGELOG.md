@@ -4,12 +4,16 @@
 
 ### Works now
 
+- **[truekeys](https://github.com/FiveNine/truekeys) 0.7.1**. Its release has an `avrt.dll` for cnf, which has the same name as the loader. Drop it on the mod manager, it works as a mod as well. [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0 works with this version too.
 - Reported by players: [ExtendedShops](https://github.com/iMex6K/ExtendedShops) 1.3.5 and [Superhuman](https://github.com/pbweb-studio/superhuman-mod) 1.0.0, both with VISE. Drop the `.zip` on the mod manager.
 
 The [readme](https://github.com/scarlettdoppler/cnf-loader#mods) has the full list.
 
 ### Mod manager
 
+- **Updates itself:** when it opens, it looks for a new release on GitHub, downloads it, checks it and starts again. "Check for updates" at the top right does it by hand. This version still has to be downloaded by hand.
+- **Updates the loader** by itself if an older one is installed and cnf is closed.
+- **truekeys in the loader's place:** if truekeys' `avrt.dll` is next to `cnf.exe`, Replace installs the loader and keeps truekeys as a mod.
 - **Mods made for ViceHook** go to `bin\plugins` if VISE is installed, where VISE loads them. Before, they were put in `bin\mods` and did not load. Drop such a mod again to move it.
 
 ## 0.3.6

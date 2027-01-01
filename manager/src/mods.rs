@@ -14,6 +14,7 @@ use windows::core::{HSTRING, w};
 /// The loader this program installs.
 const LOADER: &[u8] = include_bytes!(env!("LOADER"));
 const LOADER_FILE: &str = "avrt.dll";
+const TRUEKEYS: &str = "truekeys.dll";
 const PROGRAM: &str = "cnf.exe";
 const OFF: &str = ".disabled";
 /// VISE lies next to `cnf.exe` and is started by its `xinput1_4.dll`. Without that file it is off; the name for it is the one VISE's own tools use.
@@ -149,15 +150,24 @@ impl Folder {
         }
     }
 
-    /// Puts the loader beside `cnf.exe` and makes the mods folder. A file of that name that is not the loader is kept as `avrt.dll.old`.
+    /// Puts the loader beside `cnf.exe` and makes the mods folder. A file of that name that is not the loader is kept as `avrt.dll.old`,
+    /// truekeys' becomes a mod.
     pub fn install_loader(&self) -> Result<(), String> {
         let file = self.0.join(LOADER_FILE);
-        if self.loader() == Loader::Other {
+        if self.has_truekeys_beside() {
+            let to = self.mods_folder().join(TRUEKEYS);
+            fs::create_dir_all(self.mods_folder()).and_then(|()| fs::rename(&file, &to)).map_err(|error| explain(&error))?;
+        } else if self.loader() == Loader::Other {
             let old = (0..).map(|n| self.0.join(if n == 0 { "avrt.dll.old".to_owned() } else { format!("avrt.dll.old{n}") })).find(|path| !path.exists());
             fs::rename(&file, old.unwrap_or_default()).map_err(|error| explain(&error))?;
         }
         fs::write(&file, LOADER).map_err(|error| explain(&error))?;
         fs::create_dir_all(self.mods_folder()).map_err(|error| explain(&error))
+    }
+
+    /// Since 0.7.0 truekeys has a DLL for cnf that takes the loader's place. It works as a mod too.
+    pub fn has_truekeys_beside(&self) -> bool {
+        is_truekeys(&self.0.join(LOADER_FILE))
     }
 
     /// Whether VISE is where it has to be, switched on or off.
@@ -245,7 +255,12 @@ impl Folder {
         } else if let Some(place) = place_of(path) {
             let mut part = [(path.to_path_buf(), place)];
             self.lead_to_vise(&mut part)?;
-            copy(path, &as_it_is_there(self.folder_for(part[0].1)?.join(path.file_name().unwrap_or_default())), &mut added)?;
+            let name = if path.file_name() == Some(OsStr::new(LOADER_FILE)) && is_truekeys(path) {
+                OsStr::new(TRUEKEYS)
+            } else {
+                path.file_name().unwrap_or_default()
+            };
+            copy(path, &as_it_is_there(self.folder_for(part[0].1)?.join(name)), &mut added)?;
         } else if is_vises_manager(path) {
             return Err(self.not_vise(&format!("{name} is a mod manager of its own, not VISE.")));
         } else {
@@ -368,6 +383,10 @@ fn is_vises_manager(path: &Path) -> bool {
 
 fn has_in_it(path: &Path, text: &[u8]) -> bool {
     fs::read(path).is_ok_and(|file| file.windows(text.len()).any(|bytes| bytes == text))
+}
+
+fn is_truekeys(path: &Path) -> bool {
+    has_in_it(path, b"truekeys_dll_main\0")
 }
 
 fn is_vise_data(path: &Path) -> bool {
@@ -699,6 +718,17 @@ mod tests {
         assert_eq!(folder.loader(), Loader::Ready(own));
         assert_eq!(fs::read_to_string(folder.path().join("avrt.dll.old")).expect("kept"), "something else");
         assert!(folder.mods_folder().is_dir());
+        // truekeys has a DLL of that name too, which goes on as a mod.
+        fs::write(&file, "..truekeys_dll_main\0..").expect("a file");
+        assert!(folder.has_truekeys_beside());
+        folder.install_loader().expect("installed");
+        let truekeys = folder.mods_folder().join("truekeys.dll");
+        assert!(truekeys.is_file() && !folder.has_truekeys_beside() && !folder.path().join("avrt.dll.old1").exists());
+        fs::remove_file(&truekeys).expect("deleted");
+        let given = folder.path().parent().expect("above").join("avrt.dll");
+        fs::write(&given, "..truekeys_dll_main\0..").expect("a file");
+        folder.add(&given).map_err(|_| "refused").expect("added");
+        assert!(truekeys.is_file() && !folder.mods_folder().join("avrt.dll").exists());
         fs::remove_dir_all(folder.path().parent().expect("above")).expect("deleted");
     }
 
