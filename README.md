@@ -41,7 +41,7 @@ Delete `avrt.dll` from the `bin` folder. cnf then uses the original in `C:\Windo
 | [VISE](https://github.com/letilav0/VISE) 1.2.6 with its menu and scripts | menu and scripts work. Phone apps do not, and a save can close the game with mods that keep data in saves, until [VISE #782](https://github.com/letilav0/VISE/pull/782) is released. The game froze once after changing the character's model |
 | [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos) 2.3 | works |
 | [Welcome to Miami](https://github.com/robin00795/gta6-welcome-to-miami) 1.3 | same loader as Real Car Logos, not tested with its own files |
-| [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls) 1.6.0 | crashes without a controller. The version with cnf support starts, its keys are not tested |
+| [JF PC Native Controls](https://git.gtahub.st/jfmmm/jf-pc-native-controls) 1.6.0 | does not work. [CFinley's test build](https://git.gtahub.st/CFinley/jf-pc-native-controls/releases/tag/v1.6.0-merged.2) has cnf support: its cnf code starts with a controller, the build itself and its keys are not tested |
 | [ViceGarage](https://github.com/vicegarage/vicegarage) 0.6.1 | needs VISE, does not work until [VISE #782](https://github.com/letilav0/VISE/pull/782) is released |
 | gta6_wheel 0.3.0 | loads and finds the game, not tested with a wheel |
 | [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) 1.1.0 | loads |
