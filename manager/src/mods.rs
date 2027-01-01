@@ -181,7 +181,9 @@ impl Folder {
     }
 
     pub fn mods(&self) -> Vec<Mod> {
-        let log = fs::read_to_string(self.0.join("mods.log")).unwrap_or_default();
+        // It tells of the last start with the loader. Without that none of them is loaded.
+        let is_there = !matches!(self.loader(), Loader::Missing | Loader::Other);
+        let log = if is_there { fs::read_to_string(self.0.join("mods.log")).unwrap_or_default() } else { String::new() };
         let mut mods = self.mods_in(Place::Mods, &log);
         if self.has_vise() {
             let state = if log.lines().any(|line| line.starts_with(VISE_CORE)) { State::Loaded } else { State::New };
