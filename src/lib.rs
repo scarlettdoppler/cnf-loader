@@ -18,6 +18,7 @@ mod lock;
 mod memory;
 mod moved;
 mod pe;
+mod slot;
 mod storage;
 mod system;
 mod view;

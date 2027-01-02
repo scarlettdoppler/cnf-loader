@@ -12,6 +12,7 @@
 - [`src/gaps.rs`](../src/gaps.rs) answers for the functions of the console's interfaces that cnf does not have. Called by a mod they return "not available", where cnf would end the game. cnf's own file is not changed, and the game itself still gets cnf's message. `mods.log` lists each such call.
 - [`src/lock.rs`](../src/lock.rs) moves the jump cnf puts on the game's lock function behind the bytes that VISE, ViceHook and JF PC Native Controls compare. Only done when one of them is loaded.
 - [`src/moved.rs`](../src/moved.rs) does the same for three functions cnf has changed inside, which ViceGarage and ViceGarageBoats compare. Only done when VISE is loaded.
+- [`src/slot.rs`](../src/slot.rs) turns one of the 53,246 reads of the list of thread-local storage in the game's code into a call that does the same, as larp does with all of them. FasterMP waits for such a call and takes the game's TLS index from it. Only done when its `sixm_host.dll` is loaded.
 - [`src/storage.rs`](../src/storage.rs) takes requests to read from memory on a DirectStorage queue for files, where cnf would end the game. VISE makes them for textures of mods.
 - [`src/keys.rs`](../src/keys.rs) calls the keyboard hooks of mods for each key cnf reads. Windows does not while cnf's window is in front, because cnf reads the raw keyboard.
 - [`src/memory.rs`](../src/memory.rs) speeds up `VirtualQuery` for mods. cnf keeps the game's memory in blocks of up to 1 GB, where a single call takes several milliseconds.

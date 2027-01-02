@@ -15,6 +15,7 @@ use crate::lock;
 use crate::memory::Region;
 use crate::moved;
 use crate::pe::Image;
+use crate::slot;
 use crate::storage;
 use crate::view;
 
@@ -289,6 +290,12 @@ extern "system" fn reached() -> usize {
             if let Some(game) = Image::at(BASE) {
                 if is_loaded(crate::VISE) {
                     moved::move_all(BASE, game.size());
+                }
+                if is_loaded(slot::WAITS) {
+                    crate::note(&match slot::show(BASE, game) {
+                        Ok(at) => format!("{}: the game's place for threads is shown to it at game+{:#x}", slot::WAITS, at - BASE),
+                        Err(why) => format!("{}: the game's place for threads cannot be shown to it: {why}", slot::WAITS),
+                    });
                 }
                 view::show(BASE, game);
             }
