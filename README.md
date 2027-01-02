@@ -1,6 +1,6 @@
 # cnf-loader
 
-Mod loader and mod manager for cnf, a compatibility layer for Xbox Series on Windows. Mods made for larp and VODKA can be used in it.
+Mod loader and mod manager for cnf 2. Mods made for larp, VODKA, ViceHook, VISE and more can be used with it.
 
 ![The mod manager](https://i.imgur.com/375g74B.png)
 
