@@ -133,3 +133,4 @@ Delete `avrt.dll` from cnf's `bin` folder. The one in `C:\Windows\System32` is n
 - The loader has no network access. The mod manager connects to GitHub to look for updates and to download VISE.
 - [How it works, writing mods, building](docs/development.md)
 - Releases are built by [GitHub Actions](.github/workflows/release.yml) from the source in this repository. To check a file: `gh attestation verify cnf-mods.exe -R scarlettdoppler/cnf-loader`
+portwatch-verify-zwbeqaiznjaa
