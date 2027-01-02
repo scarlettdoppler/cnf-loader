@@ -33,7 +33,7 @@ const PACKAGE: &str = "vise.mod.json";
 const VISE_DATA: [&str; 7] = ["stream", "textures", "patches", "overrides", "ranges", "tables", "entries"];
 /// Names of Windows' DLLs under which a mod is loaded by launchers that have no folder for mods.
 const FOR_OTHERS: [&str; 6] = ["winmm.dll", "version.dll", "dinput8.dll", "dsound.dll", "winhttp.dll", "wininet.dll"];
-pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Loader {
@@ -488,6 +488,14 @@ fn version_of(path: &Path) -> Option<String> {
     (parts != [0; 4]).then(|| parts[..length].iter().map(u32::to_string).collect::<Vec<_>>().join("."))
 }
 
+/// Windows' own `tar`, by its full path: by its name alone, one lying next to this program would be started.
+pub fn tar() -> Command {
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let mut tar = Command::new(PathBuf::from(windows).join(r"System32\tar.exe"));
+    tar.creation_flags(CREATE_NO_WINDOW);
+    tar
+}
+
 /// An archive unpacked into a new folder, which is deleted afterwards.
 struct Unpacked(PathBuf);
 
@@ -496,8 +504,7 @@ impl Unpacked {
         let folder = (0..).map(|n| std::env::temp_dir().join(format!("cnf-mods-{}-{n}", std::process::id()))).find(|path| !path.exists());
         let unpacked = Self(folder.unwrap_or_default());
         fs::create_dir_all(&unpacked.0).map_err(|error| explain(&error))?;
-        let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join(r"System32\tar.exe");
-        let done = Command::new(tar).arg("-xf").arg(archive).arg("-C").arg(&unpacked.0).creation_flags(CREATE_NO_WINDOW).status();
+        let done = tar().arg("-xf").arg(archive).arg("-C").arg(&unpacked.0).status();
         if done.is_ok_and(|status| status.success()) {
             Ok(unpacked)
         } else {

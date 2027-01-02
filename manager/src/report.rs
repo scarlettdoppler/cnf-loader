@@ -3,13 +3,11 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::SystemTime;
 
 use crate::github::sha256;
-use crate::mods::{CREATE_NO_WINDOW, Folder, Loader, Mod, Place, State};
+use crate::mods::{Folder, Loader, Mod, Place, State, tar};
 
 /// So many of cnf's logs go into a report, and so much of each file: its beginning and its end.
 const LOGS: usize = 3;
@@ -96,7 +94,7 @@ pub fn save(folder: &Folder, mods: &[Mod]) -> Result<PathBuf, String> {
         let _ = fs::remove_file(&to);
         // Each by its name: Windows shows a `.zip` file made of `.` as empty.
         let names = fs::read_dir(&parts)?.map(|part| part.map(|part| part.file_name())).collect::<Result<Vec<_>, _>>()?;
-        let done = Command::new("tar").creation_flags(CREATE_NO_WINDOW).args(["-a", "-c", "-f"]).arg(&to).arg("-C").arg(&parts).args(names).status()?;
+        let done = tar().args(["-a", "-c", "-f"]).arg(&to).arg("-C").arg(&parts).args(names).status()?;
         if done.success() { Ok(()) } else { Err(std::io::Error::other("the files could not be packed")) }
     })();
     let _ = fs::remove_dir_all(&parts);
@@ -220,7 +218,7 @@ mod tests {
         let folder = Folder::of(&path).unwrap();
         let file = save(&folder, &folder.mods()).unwrap();
         assert_eq!(file, path.join("logs").join("report-cnf-1.zip"));
-        let list = Command::new("tar").arg("-tf").arg(&file).output().unwrap().stdout;
+        let list = tar().arg("-tf").arg(&file).output().unwrap().stdout;
         let list = String::from_utf8_lossy(&list);
         for name in ["report.txt", "mods.log", "cnf/cnf-1.log", "mods/some.log"] {
             assert!(list.lines().any(|line| line == name), "{name} in {list}");

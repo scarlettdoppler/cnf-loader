@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.8
+
+Microsoft Defender and some other scanners took the mod manager of 0.3.6 and 0.3.7 for malware. It is not, and this version is a test of whether they still do.
+
+- `cnf-mods.exe` and `avrt.dll` now say in their properties what they are, which version, and where the source is.
+- **Report** only starts the `tar.exe` of Windows. Before, one lying next to the mod manager would have been started instead.
+
 ## 0.3.7
 
 The mod manager updates itself, its report opens in Windows, and more mods work.
