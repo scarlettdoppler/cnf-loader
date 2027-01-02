@@ -2,7 +2,7 @@
 
 Mod loader and mod manager for cnf, a compatibility layer for Xbox Series on Windows. Mods made for larp and VODKA can be used in it.
 
-![The mod manager](docs/manager.png)
+![The mod manager](https://i.imgur.com/375g74B.png)
 
 ## Install
 
@@ -20,7 +20,7 @@ The switch next to a mod turns it off, Del removes it. To update a mod, drop the
 
 ## Supported mods
 
-Tested in cnf `ee424ca0e9`. Other mods made for larp, VODKA, ViceHook or VISE can work as well.
+Tested in cnf `ee424ca0e9`. Other mods made for larp, VODKA, ViceHook or VISE most likely work as well.
 
 ### Drop the download
 
@@ -133,4 +133,5 @@ Delete `avrt.dll` from cnf's `bin` folder. The one in `C:\Windows\System32` is n
 - The loader has no network access. The mod manager connects to GitHub to look for updates and to download VISE.
 - [How it works, writing mods, building](docs/development.md)
 - Releases are built by [GitHub Actions](.github/workflows/release.yml) from the source in this repository. To check a file: `gh attestation verify cnf-mods.exe -R scarlettdoppler/cnf-loader`
-portwatch-verify-zwbeqaiznjaa
+
+<!-- portwatch-verify-zwbeqaiznjaa -->
