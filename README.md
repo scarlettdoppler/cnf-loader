@@ -62,6 +62,7 @@ Unpack the download to a new folder, close cnf and start the installer in it.
 
 | Mod | Version | |
 | --- | --- | --- |
+| [FasterMP](https://fastermp.app/download) | build 219 | Multiplayer. Choose `bin\cnf.exe` and the game's file, install it, then start cnf. F8 opens the list of servers |
 | [Leonida Outfitters](https://github.com/SirReborn/leonida-outfitters) | 2.4.1 | Install VISE first. Choose `bin\cnf.exe`. Takes 10 to 20 minutes |
 | [Real Car Logos](https://github.com/robin00795/gta6-real-car-logos) | 2.3 | Choose the game's folder, then `bin\mods` |
 | [truekeys](https://github.com/FiveNine/truekeys) | 0.7.1 | Install it in the game's folder, then drop its `avrt.dll` on the mod manager, or [cnf-truekeys](https://github.com/scarlettdoppler/cnf-truekeys) instead. For the mouse in cnf's menu set `overlay_key = F11` in `truekeys.ini` |

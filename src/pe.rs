@@ -50,6 +50,11 @@ impl Image {
         self.field(80) as usize
     }
 
+    /// Where the table for what belongs to one thread lies, from the start of the image.
+    pub fn thread_table(self) -> Option<usize> {
+        Some(self.field(208) as usize).filter(|&at| at != 0)
+    }
+
     /// What lies in memory of the section of that name.
     pub fn section(self, name: &[u8]) -> Option<&'static [u8]> {
         self.find_section(name).map(|(section, _)| section)

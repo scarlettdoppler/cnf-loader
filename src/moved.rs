@@ -64,7 +64,7 @@ const PAGE_READWRITE: u32 = 0x04;
 const PAGE_EXECUTE_READ: u32 = 0x20;
 const EXECUTABLE: u32 = 0xF0;
 /// Windows gives memory in pieces that begin at multiples of this.
-const STEP: usize = 0x1_0000;
+pub const STEP: usize = 0x1_0000;
 /// How far behind the game's image the copies may lie: near enough for the distances in its code.
 const NEAR: usize = 0x3000_0000;
 
@@ -223,7 +223,7 @@ fn checksum(code: &[u8]) -> u64 {
 }
 
 /// New memory of [`STEP`] bytes, the first that is free after `end`.
-fn near(end: usize) -> Option<usize> {
+pub fn near(end: usize) -> Option<usize> {
     let mut at = end.next_multiple_of(STEP);
     while at < end + NEAR {
         let mut region = Region::default();
